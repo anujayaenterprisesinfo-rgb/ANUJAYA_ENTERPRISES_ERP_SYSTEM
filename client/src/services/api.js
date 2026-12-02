@@ -6,20 +6,85 @@ const RAW_BACKEND_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '
 export const BACKEND_URL = RAW_BACKEND_URL ? RAW_BACKEND_URL.replace(/\/+$/, '') : '';
 export const API_BASE = BACKEND_URL ? `${BACKEND_URL}/api` : '/api';
 
+const TOKEN_STORAGE_KEY = 'consortium_erp_token';
+let unauthorizedHandler = null;
 
-// Normalises ALL backend responses into { success: bool, data: any }
+export function getAuthToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearAuthToken() {
+  setAuthToken('');
+}
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = typeof handler === 'function' ? handler : null;
+}
+
+// Normalises ALL backend responses into { success: bool, data: any, status?: number }
 // so App.jsx can safely do `if (res.success) setState(res.data)`.
 async function req(url, options = {}) {
   try {
-    const response = await fetch(url, options);
-    const json = await response.json();
-    if (json && typeof json.success === 'boolean') return json;
-    if (!response.ok) {
-      return { success: false, error: json.error || json.message || `HTTP ${response.status}` };
+    const token = getAuthToken();
+    const headers = {
+      ...(options.headers || {})
+    };
+    if (token && !headers.Authorization) {
+      headers.Authorization = `Bearer ${token}`;
     }
-    return { success: true, data: json };
+
+    const response = await fetch(url, { ...options, headers });
+    let json = null;
+    try {
+      json = await response.json();
+    } catch {
+      json = null;
+    }
+
+    if (response.status === 401 && !url.includes('/auth/login')) {
+      if (unauthorizedHandler) {
+        unauthorizedHandler(json || { message: 'Session expired or invalidated. Please log in again.' });
+      }
+      return {
+        success: false,
+        status: 401,
+        code: json?.code,
+        message: json?.message || 'Authentication required.',
+        error: json?.error || json?.message || 'Authentication required.'
+      };
+    }
+
+    if (json && typeof json.success === 'boolean') {
+      return { ...json, status: response.status };
+    }
+    if (!response.ok) {
+      return {
+        success: false,
+        status: response.status,
+        message: json?.message || json?.error || `HTTP ${response.status}`,
+        error: json?.error || json?.message || `HTTP ${response.status}`
+      };
+    }
+    return { success: true, status: response.status, data: json };
   } catch (err) {
-    return { success: false, error: err.message };
+    return { success: false, error: err.message, message: err.message };
   }
 }
 
@@ -38,10 +103,46 @@ function ensureObject(res, fallback = {}) {
 const J = { 'Content-Type': 'application/json' };
 
 export const api = {
+  getAuthToken,
+  setAuthToken,
+  clearAuthToken,
+  setUnauthorizedHandler,
+
   async getSystemStatus() { return req(`${API_BASE}/system/status`); },
 
-  async login(path, role, pin) {
-    return req(`${API_BASE}/auth/login`, { method: 'POST', headers: J, body: JSON.stringify({ path, role, pin }) });
+  async login(path, role, credential) {
+    const payload = role === 'PARTNER'
+      ? { path, role, pin: credential }
+      : { path, role, password: credential };
+    return req(`${API_BASE}/auth/login`, { method: 'POST', headers: J, body: JSON.stringify(payload) });
+  },
+
+  async verifySession() {
+    return req(`${API_BASE}/auth/session`);
+  },
+
+  async logout() {
+    return req(`${API_BASE}/auth/logout`, { method: 'POST' });
+  },
+
+  async changeAdminPassword({ currentPassword, newPassword, confirmPassword }) {
+    return req(`${API_BASE}/auth/change-password`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ currentPassword, newPassword, confirmPassword })
+    });
+  },
+
+  async getCompanySettings() {
+    return req(`${API_BASE}/admin/company-settings`);
+  },
+
+  async updateCompanySettings(data) {
+    return req(`${API_BASE}/admin/company-settings`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify(data)
+    });
   },
 
   // Global: Machines

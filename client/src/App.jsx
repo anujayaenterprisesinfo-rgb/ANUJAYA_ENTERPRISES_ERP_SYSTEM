@@ -17,12 +17,14 @@ import {
   FileText,
   Handshake,
   BarChart3,
-  Ship
+  Ship,
+  Settings
 } from 'lucide-react';
 
 import { api } from './services/api';
 import { Navbar } from './components/common/Navbar';
 import { LoginModal } from './components/common/LoginModal';
+import { CompanySettings } from './components/common/CompanySettings';
 import { ToastContainer } from './components/common/ToastContainer';
 
 // Global Components & Modals
@@ -67,11 +69,18 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       const saved = sessionStorage.getItem('consortium_erp_user');
-      return saved ? JSON.parse(saved) : null;
+      const token = api.getAuthToken();
+      if (!saved || !token) {
+        sessionStorage.removeItem('consortium_erp_user');
+        api.clearAuthToken();
+        return null;
+      }
+      return JSON.parse(saved);
     } catch {
       return null;
     }
   });
+  const [authNotice, setAuthNotice] = useState(null);
 
   const [currentPath, setCurrentPath] = useState(() => {
     try {
@@ -89,7 +98,7 @@ export default function App() {
   const [activeLocalTab, setActiveLocalTab] = useState('dashboard');
   const [toasts, setToasts] = useState([]);
   const [dbStatus, setDbStatus] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
 
   // Toast Helper
   const addToast = useCallback((message, type = 'info') => {
@@ -193,75 +202,174 @@ export default function App() {
   // All 10 Documents Modal State
   const [localDocModalData, setLocalDocModalData] = useState(null);
 
-  // Initial Data Fetch
+  // Role-aware Data Fetch (only fetches authorized endpoints after authentication)
   const fetchAllData = useCallback(async () => {
     try {
       setLoading(true);
-      const [
-        statusRes,
-        gMachinesRes,
-        gSalesRes,
-        gDisburseRes,
-        gConfigRes,
-        gClientsRes,
-        lMachinesRes,
-        lCustRes,
-        lPayRes,
-        lPartRes,
-        lExpRes,
-        lConfigRes,
-        alertsRes,
-        logsRes
-      ] = await Promise.all([
-        api.getSystemStatus(),
-        api.getGlobalMachines(),
-        api.getGlobalSales(),
-        api.getGlobalDisbursements(),
-        api.getGlobalConfig(),
-        api.getGlobalClients(),
-        api.getLocalMachines(),
-        api.getLocalCustomers(),
-        api.getLocalPayments(),
-        api.getLocalPartners(),
-        api.getLocalExpenses(),
-        api.getLocalConfig(),
-        api.getAlertsOverview(),
-        api.getAlertLogs()
-      ]);
-
+      const statusRes = await api.getSystemStatus();
       if (statusRes.success) setDbStatus(statusRes);
-      if (gMachinesRes.success) setGlobalMachines(gMachinesRes.data);
-      if (gSalesRes.success) setGlobalSales(gSalesRes.data);
-      if (gDisburseRes.success) setGlobalDisbursements(gDisburseRes.data);
-      if (gConfigRes.success) setGlobalConfig(gConfigRes.data);
-      if (gClientsRes && gClientsRes.success) setGlobalClients(gClientsRes.data);
-      if (lMachinesRes.success) setLocalMachines(lMachinesRes.data);
-      if (lCustRes.success) setLocalCustomers(lCustRes.data);
-      if (lPayRes.success) setLocalPayments(lPayRes.data);
-      if (lPartRes.success) setLocalPartners(lPartRes.data);
-      if (lExpRes.success) setLocalExpenses(lExpRes.data);
-      if (lConfigRes.success) setLocalConfig(lConfigRes.data);
-      if (alertsRes.success) setAlertsData(alertsRes.data);
-      if (logsRes.success) setAlertLogs(logsRes.data);
+
+      const token = api.getAuthToken();
+      if (!currentUser || !token) {
+        return;
+      }
+
+      const sessionRes = await api.verifySession();
+      if (!sessionRes.success || !sessionRes.user) {
+        return;
+      }
+      const verifiedRole = sessionRes.user.role;
+
+      if (verifiedRole === 'ADMIN') {
+        const [
+          gMachinesRes,
+          gSalesRes,
+          gDisburseRes,
+          gConfigRes,
+          gClientsRes,
+          lMachinesRes,
+          lCustRes,
+          lPayRes,
+          lPartRes,
+          lExpRes,
+          lConfigRes,
+          alertsRes,
+          logsRes
+        ] = await Promise.all([
+          api.getGlobalMachines(),
+          api.getGlobalSales(),
+          api.getGlobalDisbursements(),
+          api.getGlobalConfig(),
+          api.getGlobalClients(),
+          api.getLocalMachines(),
+          api.getLocalCustomers(),
+          api.getLocalPayments(),
+          api.getLocalPartners(),
+          api.getLocalExpenses(),
+          api.getLocalConfig(),
+          api.getAlertsOverview(),
+          api.getAlertLogs()
+        ]);
+
+        if (gMachinesRes.success) setGlobalMachines(gMachinesRes.data);
+        if (gSalesRes.success) setGlobalSales(gSalesRes.data);
+        if (gDisburseRes.success) setGlobalDisbursements(gDisburseRes.data);
+        if (gConfigRes.success) setGlobalConfig(gConfigRes.data);
+        if (gClientsRes && gClientsRes.success) setGlobalClients(gClientsRes.data);
+        if (lMachinesRes.success) setLocalMachines(lMachinesRes.data);
+        if (lCustRes.success) setLocalCustomers(lCustRes.data);
+        if (lPayRes.success) setLocalPayments(lPayRes.data);
+        if (lPartRes.success) setLocalPartners(lPartRes.data);
+        if (lExpRes.success) setLocalExpenses(lExpRes.data);
+        if (lConfigRes.success) {
+          const cfg = lConfigRes.data || {};
+          setLocalConfig({
+            ...cfg,
+            companyInfo: cfg.companyInfo || cfg.company,
+            bankInfo: cfg.bankInfo || cfg.bank
+          });
+        }
+        if (alertsRes.success) setAlertsData(alertsRes.data);
+        if (logsRes.success) setAlertLogs(logsRes.data);
+      } else {
+        // PARTNER role: strictly fetch only authorized Global Enterprises endpoints
+        const [
+          gMachinesRes,
+          gSalesRes,
+          gDisburseRes,
+          gConfigRes,
+          gClientsRes
+        ] = await Promise.all([
+          api.getGlobalMachines(),
+          api.getGlobalSales(),
+          api.getGlobalDisbursements(),
+          api.getGlobalConfig(),
+          api.getGlobalClients()
+        ]);
+
+        if (gMachinesRes.success) setGlobalMachines(gMachinesRes.data);
+        if (gSalesRes.success) setGlobalSales(gSalesRes.data);
+        if (gDisburseRes.success) setGlobalDisbursements(gDisburseRes.data);
+        if (gConfigRes.success) setGlobalConfig(gConfigRes.data);
+        if (gClientsRes && gClientsRes.success) setGlobalClients(gClientsRes.data);
+      }
     } catch (err) {
       console.error("Data fetch error:", err);
       addToast("Failed to connect to backend server.", "error");
     } finally {
       setLoading(false);
     }
-  }, [addToast]);
+  }, [addToast, currentUser]);
 
   useEffect(() => {
     fetchAllData();
   }, [fetchAllData]);
 
-  // Enforce partner role strictly to global path
+  // Global 401 unauthorized / invalidated session handler
   useEffect(() => {
-    if (currentUser?.role === 'PARTNER' && currentPath !== 'global') {
-      setCurrentPath('global');
-      sessionStorage.setItem('consortium_erp_path', 'global');
-    }
-  }, [currentUser, currentPath]);
+    api.setUnauthorizedHandler((errPayload) => {
+      api.clearAuthToken();
+      sessionStorage.removeItem('consortium_erp_user');
+      sessionStorage.removeItem('consortium_erp_path');
+      localStorage.removeItem('consortium_erp_user');
+      localStorage.removeItem('consortium_erp_path');
+      setCurrentUser(null);
+      setActiveGlobalTab('dashboard');
+      setActiveLocalTab('dashboard');
+      setAuthNotice({
+        type: 'warning',
+        message: errPayload?.message || 'Your session has expired or been invalidated. Please log in again.'
+      });
+    });
+    return () => api.setUnauthorizedHandler(null);
+  }, []);
+
+  // Enforce partner role strictly to global path and block direct/manual access to Admin-only views or URLs
+  useEffect(() => {
+    const checkUrlAndRoleGuards = () => {
+      const pathLower = (window.location.pathname || '').toLowerCase();
+      const hashLower = (window.location.hash || '').toLowerCase();
+      const searchParams = new URLSearchParams(window.location.search || '');
+      const tabParam = (searchParams.get('tab') || '').toLowerCase();
+
+      const requestingSettings =
+        pathLower.includes('company-settings') ||
+        pathLower.includes('settings') ||
+        hashLower.includes('company-settings') ||
+        hashLower.includes('settings') ||
+        tabParam === 'company_settings' ||
+        tabParam === 'company-settings' ||
+        tabParam === 'settings';
+
+      if (currentUser?.role !== 'ADMIN') {
+        if (requestingSettings) {
+          window.history.replaceState(null, '', '/');
+        }
+        if (activeGlobalTab === 'company_settings' || activeGlobalTab === 'china_import') {
+          setActiveGlobalTab('dashboard');
+        }
+        if (activeLocalTab === 'company_settings') {
+          setActiveLocalTab('dashboard');
+        }
+      } else if (requestingSettings) {
+        if (currentPath === 'local') setActiveLocalTab('company_settings');
+        else setActiveGlobalTab('company_settings');
+      }
+
+      if (currentUser?.role === 'PARTNER' && currentPath !== 'global') {
+        setCurrentPath('global');
+        sessionStorage.setItem('consortium_erp_path', 'global');
+      }
+    };
+
+    checkUrlAndRoleGuards();
+    window.addEventListener('hashchange', checkUrlAndRoleGuards);
+    window.addEventListener('popstate', checkUrlAndRoleGuards);
+    return () => {
+      window.removeEventListener('hashchange', checkUrlAndRoleGuards);
+      window.removeEventListener('popstate', checkUrlAndRoleGuards);
+    };
+  }, [currentUser, currentPath, activeGlobalTab, activeLocalTab]);
 
   // Handle Path Switching
   const handlePathChange = (newPath) => {
@@ -273,11 +381,20 @@ export default function App() {
   };
 
   // Login handler
-  const handleLoginSuccess = (user) => {
+  const handleLoginSuccess = (user, token) => {
+    if (token) {
+      api.setAuthToken(token);
+    }
+    setAuthNotice(null);
     setCurrentUser(user);
     if (user.role === 'PARTNER') {
       setCurrentPath('global');
+      setActiveGlobalTab('dashboard');
+      setActiveLocalTab('dashboard');
       sessionStorage.setItem('consortium_erp_path', 'global');
+    } else if (user.path === 'local' || user.path === 'global') {
+      setCurrentPath(user.path);
+      sessionStorage.setItem('consortium_erp_path', user.path);
     }
     sessionStorage.setItem('consortium_erp_user', JSON.stringify(user));
     // Clear any lingering localStorage auth so it never persists indefinitely on a machine
@@ -286,12 +403,56 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    api.logout().catch(() => {});
+    api.clearAuthToken();
     setCurrentUser(null);
+    setActiveGlobalTab('dashboard');
+    setActiveLocalTab('dashboard');
     sessionStorage.removeItem('consortium_erp_user');
     sessionStorage.removeItem('consortium_erp_path');
     localStorage.removeItem('consortium_erp_user');
     localStorage.removeItem('consortium_erp_path');
     addToast("Session terminated. Navigated to secure login terminal.", "info");
+  };
+
+  const handlePasswordChanged = () => {
+    api.clearAuthToken();
+    sessionStorage.removeItem('consortium_erp_user');
+    sessionStorage.removeItem('consortium_erp_path');
+    localStorage.removeItem('consortium_erp_user');
+    localStorage.removeItem('consortium_erp_path');
+    setCurrentUser(null);
+    setActiveGlobalTab('dashboard');
+    setActiveLocalTab('dashboard');
+    setAuthNotice({
+      type: 'success',
+      message: 'Password changed successfully. Please log in using your new administrator password.'
+    });
+  };
+
+  const handleOpenCompanySettings = () => {
+    if (currentUser?.role !== 'ADMIN') return;
+    if (currentPath === 'local') {
+      setActiveLocalTab('company_settings');
+    } else {
+      setActiveGlobalTab('company_settings');
+    }
+  };
+
+  const handleCompanySettingsUpdated = (updatedData) => {
+    if (!updatedData) return;
+    setLocalConfig(prev => ({
+      ...prev,
+      ...(updatedData.localConfig || {}),
+      company: updatedData.company || prev.company,
+      companyInfo: updatedData.company || prev.companyInfo,
+      bank: updatedData.bank || prev.bank,
+      bankInfo: updatedData.bank || prev.bankInfo,
+      alertSettings: updatedData.alertSettings || prev.alertSettings
+    }));
+    if (updatedData.globalConfig?.usdRate !== undefined) {
+      setGlobalConfig(prev => ({ ...prev, usdRate: updatedData.globalConfig.usdRate }));
+    }
   };
 
   // ================= GLOBAL METRICS CALCULATIONS =================
@@ -1365,7 +1526,12 @@ export default function App() {
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-carbon-950 text-white flex items-center justify-center p-4">
-        <LoginModal currentPath={currentPath} onLoginSuccess={handleLoginSuccess} />
+        <LoginModal
+          currentPath={currentPath}
+          authNotice={authNotice}
+          onClearNotice={() => setAuthNotice(null)}
+          onLoginSuccess={handleLoginSuccess}
+        />
       </div>
     );
   }
@@ -1391,6 +1557,7 @@ export default function App() {
         onExportAudit={handleExportAudit}
         onTriggerImport={() => addToast("Use server dual-persistence sync", "info")}
         onRecalculateStock={() => addToast("Stock valuation automatically refreshed against spot rate.", "info")}
+        onOpenCompanySettings={currentUser?.role === 'ADMIN' ? handleOpenCompanySettings : undefined}
       />
 
       {/* Main Container with Vertical Sidebar */}
@@ -1513,6 +1680,26 @@ export default function App() {
                         <span>China Import & Finance</span>
                       </div>
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-carbon-800 border border-carbon-700 text-indigo-300 font-bold">
+                        Admin
+                      </span>
+                    </button>
+                  )}
+
+                  {/* Company Settings - Visible to ADMIN only */}
+                  {currentUser?.role === 'ADMIN' && (
+                    <button
+                      onClick={() => setActiveGlobalTab('company_settings')}
+                      className={`w-full px-3.5 py-3 rounded-xl font-bold transition flex items-center justify-between text-left group ${
+                        activeGlobalTab === 'company_settings'
+                          ? 'bg-gradient-to-r from-emerald-600/30 to-sky-600/20 text-white border-l-4 border-emerald-400 shadow-md shadow-emerald-950/40'
+                          : 'text-slate-400 hover:text-white hover:bg-carbon-800/60 border-l-4 border-transparent'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <Settings className={`w-4 h-4 ${activeGlobalTab === 'company_settings' ? 'text-emerald-400' : 'text-slate-400 group-hover:text-emerald-400'}`} />
+                        <span>Company Settings</span>
+                      </div>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-carbon-800 border border-carbon-700 text-emerald-300 font-bold">
                         Admin
                       </span>
                     </button>
@@ -1647,6 +1834,26 @@ export default function App() {
                        6
                     </span>
                   </button>
+
+                  {/* Company Settings - Visible to ADMIN only */}
+                  {currentUser?.role === 'ADMIN' && (
+                    <button
+                      onClick={() => setActiveLocalTab('company_settings')}
+                      className={`w-full px-3.5 py-3 rounded-xl font-bold transition flex items-center justify-between text-left group ${
+                        activeLocalTab === 'company_settings'
+                          ? 'bg-gradient-to-r from-emerald-600/30 to-sky-600/20 text-white border-l-4 border-emerald-400 shadow-md'
+                          : 'text-slate-400 hover:text-white hover:bg-carbon-800/60 border-l-4 border-transparent'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <Settings className={`w-4 h-4 ${activeLocalTab === 'company_settings' ? 'text-emerald-400' : 'text-slate-400 group-hover:text-emerald-400'}`} />
+                        <span>Company Settings</span>
+                      </div>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-carbon-800 border border-carbon-700 text-emerald-300 font-bold">
+                        Admin
+                      </span>
+                    </button>
+                  )}
                 </>
               )}
             </nav>
@@ -1814,6 +2021,17 @@ export default function App() {
                   currentUser={currentUser}
                   addToast={addToast}
                   onRefreshGlobalMachines={fetchAllData}
+                />
+              )}
+
+              {activeGlobalTab === 'company_settings' && currentUser?.role === 'ADMIN' && (
+                <CompanySettings
+                  currentUser={currentUser}
+                  localConfig={localConfig}
+                  globalConfig={globalConfig}
+                  onSettingsUpdated={handleCompanySettingsUpdated}
+                  onPasswordChanged={handlePasswordChanged}
+                  addToast={addToast}
                 />
               )}
             </div>
@@ -2053,6 +2271,17 @@ export default function App() {
                   config={localConfig}
                   companyInfo={localConfig?.companyInfo}
                   bankInfo={localConfig?.bankInfo}
+                />
+              )}
+
+              {activeLocalTab === 'company_settings' && currentUser?.role === 'ADMIN' && (
+                <CompanySettings
+                  currentUser={currentUser}
+                  localConfig={localConfig}
+                  globalConfig={globalConfig}
+                  onSettingsUpdated={handleCompanySettingsUpdated}
+                  onPasswordChanged={handlePasswordChanged}
+                  addToast={addToast}
                 />
               )}
             </div>

@@ -1,103 +1,89 @@
 import React, { useState } from 'react';
-import { 
-  ShieldCheck, 
-  Lock, 
-  UserCheck, 
-  KeyRound, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  Warehouse, 
-  Globe2, 
-  Cpu, 
-  AlertTriangle 
+import {
+  ShieldCheck,
+  Lock,
+  UserCheck,
+  KeyRound,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  Warehouse,
+  Globe2,
+  Cpu,
+  AlertTriangle,
+  CheckCircle2
 } from 'lucide-react';
 import { CompanyLogo } from './BrandAssets';
 import { api } from '../../services/api';
 
-export function LoginModal({ currentPath, onLoginSuccess }) {
+export function LoginModal({ currentPath, authNotice, onClearNotice, onLoginSuccess }) {
   const [role, setRole] = useState('ADMIN');
-  const [pin, setPin] = useState('');
-  const [showPin, setShowPin] = useState(false);
+  const [credential, setCredential] = useState('');
+  const [showCredential, setShowCredential] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const isAdmin = role === 'ADMIN';
+
+  const handleRoleSwitch = (nextRole) => {
+    setRole(nextRole);
+    setCredential('');
+    setShowCredential(false);
+    setError('');
+  };
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
     setError('');
+    if (onClearNotice) onClearNotice();
 
-    const cleanPin = pin.trim();
-    if (!cleanPin) {
-      setError('Please enter your security access PIN.');
-      return;
+    if (isAdmin) {
+      if (!credential) {
+        setError('Please enter your administrator password.');
+        return;
+      }
+    } else {
+      if (!credential.trim()) {
+        setError('Please enter your Partner Access PIN.');
+        return;
+      }
     }
 
     setLoading(true);
     try {
-      // 1. Authenticate with production backend server
-      const res = await api.login(currentPath || 'global', role, cleanPin);
-      if (res && res.success && res.user) {
-        onLoginSuccess(res.user);
+      const targetPath = isAdmin ? (currentPath || 'global') : 'global';
+      const submittedSecret = isAdmin ? credential : credential.trim();
+      const res = await api.login(targetPath, role, submittedSecret);
+
+      if (res && res.success && res.user && res.token) {
+        setCredential('');
+        onLoginSuccess(res.user, res.token);
         return;
       }
 
-      if (res && res.message) {
-        setError(res.message);
-        setPin('');
-        return;
-      }
-
-      // 2. Strict PIN enforcement fallback
-      if (role === 'ADMIN') {
-        if (cleanPin === '9900') {
-          onLoginSuccess({ 
-            role: 'ADMIN', 
-            title: currentPath === 'local' ? 'Kosgama Yard Administrator' : 'Consortium Admin', 
-            path: currentPath || 'global' 
-          });
-          return;
-        } else {
-          setError('Invalid Administrator Access PIN (9900 required).');
-          setPin('');
-          return;
-        }
-      } else {
-        if (cleanPin === '1234') {
-          onLoginSuccess({ 
-            role: 'PARTNER', 
-            title: 'Consortium Partner (Global Enterprises)', 
-            path: 'global' 
-          });
-          return;
-        } else {
-          setError('Invalid Partner Access PIN (1234 required).');
-          setPin('');
-          return;
-        }
-      }
+      setError(
+        res?.message ||
+        res?.error ||
+        (isAdmin ? 'Invalid administrator password.' : 'Invalid Access PIN for Partner View.')
+      );
+      setCredential('');
     } catch {
-      if (role === 'ADMIN' && cleanPin === '9900') {
-        onLoginSuccess({ role: 'ADMIN', title: 'System Administrator', path: currentPath || 'global' });
-      } else if (role === 'PARTNER' && cleanPin === '1234') {
-        onLoginSuccess({ role: 'PARTNER', title: 'Global Enterprises Partner', path: 'global' });
-      } else {
-        setError('Authentication failed. Please verify credentials.');
-        setPin('');
-      }
+      setError('Unable to reach authentication server. Please try again.');
+      setCredential('');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-2xl flex items-center justify-center p-4 selection:bg-emerald-500 selection:text-white">
+    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-2xl flex items-center justify-center p-4 overflow-y-auto selection:bg-emerald-500 selection:text-white">
       {/* Ambient background glows */}
       <div className="absolute w-[500px] h-[500px] bg-emerald-600/10 rounded-full blur-[130px] pointer-events-none -top-20 -left-20 animate-pulse" />
       <div className="absolute w-[450px] h-[450px] bg-sky-600/10 rounded-full blur-[130px] pointer-events-none -bottom-20 -right-20 animate-pulse" />
 
       {/* Main Unified Login Card */}
-      <div className="relative w-full max-w-md bg-carbon-900/90 backdrop-blur-xl border border-carbon-700/80 rounded-3xl p-7 sm:p-9 shadow-2xl shadow-black/80 space-y-6">
-        
+      <div className="relative w-full max-w-md bg-carbon-900/90 backdrop-blur-xl border border-carbon-700/80 rounded-3xl p-7 sm:p-9 shadow-2xl shadow-black/80 space-y-6 my-auto">
+
         {/* Top Header Badge */}
         <div className="flex items-center justify-between pb-1">
           <div className="flex items-center gap-2">
@@ -134,6 +120,19 @@ export function LoginModal({ currentPath, onLoginSuccess }) {
           </div>
         </div>
 
+        {authNotice && (
+          <div
+            className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 font-sans font-medium ${
+              authNotice.type === 'success'
+                ? 'bg-emerald-950/70 border-emerald-700/80 text-emerald-200'
+                : 'bg-amber-950/70 border-amber-700/80 text-amber-200'
+            }`}
+          >
+            <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${authNotice.type === 'success' ? 'text-emerald-400' : 'text-amber-400'}`} />
+            <span>{authNotice.message}</span>
+          </div>
+        )}
+
         {/* Operating Role Selector */}
         <div className="space-y-1.5 font-mono">
           <label className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block px-1">
@@ -142,9 +141,9 @@ export function LoginModal({ currentPath, onLoginSuccess }) {
           <div className="grid grid-cols-2 gap-2 p-1 bg-carbon-950/90 rounded-2xl border border-carbon-800">
             <button
               type="button"
-              onClick={() => { setRole('ADMIN'); setError(''); }}
+              onClick={() => handleRoleSwitch('ADMIN')}
               className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition ${
-                role === 'ADMIN'
+                isAdmin
                   ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-950'
                   : 'text-slate-400 hover:text-white hover:bg-carbon-900'
               }`}
@@ -155,9 +154,9 @@ export function LoginModal({ currentPath, onLoginSuccess }) {
 
             <button
               type="button"
-              onClick={() => { setRole('PARTNER'); setError(''); }}
+              onClick={() => handleRoleSwitch('PARTNER')}
               className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition ${
-                role === 'PARTNER'
+                !isAdmin
                   ? 'bg-gradient-to-r from-sky-600 to-blue-600 text-white shadow-md shadow-sky-950'
                   : 'text-slate-400 hover:text-white hover:bg-carbon-900'
               }`}
@@ -169,7 +168,7 @@ export function LoginModal({ currentPath, onLoginSuccess }) {
 
           {/* Role Scope Info Pill */}
           <div className="p-2.5 bg-carbon-950/80 rounded-xl border border-carbon-800/80 flex items-center gap-2.5 text-left font-mono mt-1">
-            {role === 'ADMIN' ? (
+            {isAdmin ? (
               <>
                 <Warehouse className="w-4 h-4 text-emerald-400 shrink-0" />
                 <div className="text-[11px] text-slate-300">
@@ -189,20 +188,20 @@ export function LoginModal({ currentPath, onLoginSuccess }) {
           </div>
         </div>
 
-        {/* PIN Entry Form */}
+        {/* Credential Entry Form */}
         <form onSubmit={handleSubmit} className="space-y-4 font-mono">
           <div className="space-y-1.5">
             <div className="flex justify-between items-center px-1">
-              <label className="text-[10px] uppercase font-bold tracking-wider text-slate-400">
-                Security Access PIN
+              <label htmlFor="erp-login-credential" className="text-[10px] uppercase font-bold tracking-wider text-slate-400">
+                {isAdmin ? 'Administrator Password' : 'Partner Access PIN'}
               </label>
               <button
                 type="button"
-                onClick={() => setShowPin(!showPin)}
+                onClick={() => setShowCredential(!showCredential)}
                 className="text-[10px] text-slate-400 hover:text-emerald-400 transition flex items-center gap-1"
               >
-                {showPin ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                <span>{showPin ? 'Hide' : 'Show'}</span>
+                {showCredential ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                <span>{showCredential ? 'Hide' : 'Show'}</span>
               </button>
             </div>
 
@@ -210,15 +209,38 @@ export function LoginModal({ currentPath, onLoginSuccess }) {
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
                 <Lock className="w-4 h-4" />
               </div>
-              <input
-                type={showPin ? "text" : "password"}
-                maxLength={6}
-                value={pin}
-                autoFocus
-                onChange={(e) => setPin(e.target.value)}
-                placeholder="Enter 4-digit PIN"
-                className="w-full pl-10 pr-4 py-3 rounded-xl bg-carbon-950 border border-carbon-700/80 text-white font-mono text-center tracking-[0.3em] font-bold text-lg focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 shadow-inner"
-              />
+              {isAdmin ? (
+                <input
+                  id="erp-login-credential"
+                  type={showCredential ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={credential}
+                  autoFocus
+                  onChange={(e) => setCredential(e.target.value)}
+                  placeholder="Enter administrator password"
+                  className="w-full pl-10 pr-11 py-3 rounded-xl bg-carbon-950 border border-carbon-700/80 text-white font-sans text-sm font-medium focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 shadow-inner placeholder:text-slate-500"
+                />
+              ) : (
+                <input
+                  id="erp-login-credential"
+                  type={showCredential ? 'text' : 'password'}
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  value={credential}
+                  autoFocus
+                  onChange={(e) => setCredential(e.target.value)}
+                  placeholder="Enter 4-digit PIN"
+                  className="w-full pl-10 pr-11 py-3 rounded-xl bg-carbon-950 border border-carbon-700/80 text-white font-mono text-center tracking-[0.3em] font-bold text-lg focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 shadow-inner"
+                />
+              )}
+              <button
+                type="button"
+                aria-label={showCredential ? (isAdmin ? 'Hide password' : 'Hide PIN') : (isAdmin ? 'Show password' : 'Show PIN')}
+                onClick={() => setShowCredential(!showCredential)}
+                className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-emerald-400 transition"
+              >
+                {showCredential ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
 
             {error && (

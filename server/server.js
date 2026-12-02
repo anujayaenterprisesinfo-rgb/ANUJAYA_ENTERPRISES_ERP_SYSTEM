@@ -2,7 +2,7 @@ const path = require('path');
 
 // Load environment variables (supports server/.env, root .env, or cloud container environment)
 try {
-  require('dotenv').config();
+  require('dotenv').config({ path: path.join(__dirname, '.env') });
   require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 } catch (err) {
   console.log('[ENV] Using container process environment variables');
@@ -10,11 +10,14 @@ try {
 
 const express = require('express');
 const cors = require('cors');
+const mongoose = require('mongoose');
 const { connectDB } = require('./config/db');
 const { initCronScheduler } = require('./services/cronJob');
+const { initializeAdminAuth } = require('./services/authService');
 const apiRoutes = require('./routes/api');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
 // Production & Development CORS Configuration
@@ -86,6 +89,10 @@ app.use((req, res, next) => {
 // Start Server
 async function startServer() {
   await connectDB();
+  await initializeAdminAuth();
+  mongoose.connection.on('connected', () => {
+    initializeAdminAuth().catch(err => console.warn('[Auth] Reconnect init warning:', err.message));
+  });
   initCronScheduler();
 
   app.listen(PORT, '0.0.0.0', () => {

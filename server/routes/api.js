@@ -7,31 +7,144 @@ const {
   triggerAlertEmailForCustomer,
   triggerBatchAlerts
 } = require('../services/alertService');
+const {
+  authenticateAdmin,
+  authenticatePartner,
+  changeAdminPassword,
+  requireAuth,
+  requireAdmin,
+  loginRateLimiter,
+  passwordChangeRateLimiter
+} = require('../services/authService');
 
 // ================= AUTHENTICATION =================
-router.post('/auth/login', (req, res) => {
-  const { path, role, pin } = req.body; // path: 'global' or 'local'
-  
-  if (path === 'global') {
-    // ADMIN PIN: 9900 only. PARTNER PIN: 1234 only. No cross-acceptance.
-    if (role === 'ADMIN' && pin === '9900') {
-      return res.json({ success: true, user: { role: 'ADMIN', title: 'Consortium Admin', path: 'global' } });
-    }
-    if (role === 'PARTNER' && pin === '1234') {
-      return res.json({ success: true, user: { role: 'PARTNER', title: 'Consortium Partner (Global Enterprises)', path: 'global' } });
-    }
-    return res.status(401).json({ success: false, message: 'Invalid Access PIN for selected role.' });
-  }
+router.post('/auth/login', loginRateLimiter, async (req, res) => {
+  try {
+    const { path: portalPath, role, password, pin } = req.body || {};
+    const normalizedPath = portalPath === 'local' ? 'local' : 'global';
 
-  if (path === 'local') {
-    // Local path is ADMIN-only. Only the admin PIN (9900) is accepted.
-    if (pin === '9900') {
-      return res.json({ success: true, user: { role: 'ADMIN', title: 'Kosgama Yard Administrator', path: 'local' } });
+    if (role === 'PARTNER') {
+      const partnerCredential = typeof pin === 'string' ? pin : password;
+      const result = await authenticatePartner(partnerCredential, normalizedPath);
+      if (!result.ok) {
+        if (result.status === 401 && req.recordRateLimitAttempt) req.recordRateLimitAttempt();
+        return res.status(result.status).json({ success: false, message: result.message });
+      }
+      if (req.resetRateLimitAttempts) req.resetRateLimitAttempts();
+      return res.json({ success: true, token: result.token, user: result.user });
     }
-    return res.status(401).json({ success: false, message: 'Invalid PIN for Local Yard System.' });
-  }
 
-  res.status(400).json({ success: false, message: 'Unknown authentication path.' });
+    if (role === 'ADMIN' || (!role && normalizedPath === 'local')) {
+      const adminPassword = typeof password === 'string' ? password : pin;
+      const result = await authenticateAdmin(adminPassword, normalizedPath);
+      if (!result.ok) {
+        if (result.status === 401 && req.recordRateLimitAttempt) req.recordRateLimitAttempt();
+        return res.status(result.status).json({ success: false, message: result.message });
+      }
+      if (req.resetRateLimitAttempts) req.resetRateLimitAttempts();
+      return res.json({ success: true, token: result.token, user: result.user });
+    }
+
+    return res.status(400).json({ success: false, message: 'Invalid login role specified.' });
+  } catch (err) {
+    console.error('[Auth] Login error:', err.message);
+    return res.status(500).json({ success: false, message: 'Authentication error. Please try again.' });
+  }
+});
+
+router.get('/auth/session', requireAuth, (req, res) => {
+  return res.json({ success: true, user: req.user });
+});
+
+router.post('/auth/logout', (req, res) => {
+  return res.json({ success: true, message: 'Logged out successfully.' });
+});
+
+router.post('/auth/change-password', passwordChangeRateLimiter, requireAuth, requireAdmin, async (req, res) => {
+  try {
+    if (req.recordRateLimitAttempt) req.recordRateLimitAttempt();
+    const { currentPassword, newPassword, confirmPassword } = req.body || {};
+    const result = await changeAdminPassword({
+      currentPassword,
+      newPassword,
+      confirmPassword
+    });
+    if (result.ok && req.resetRateLimitAttempts) {
+      req.resetRateLimitAttempts();
+    }
+    return res.status(result.status).json({ success: result.ok, message: result.message });
+  } catch (err) {
+    console.error('[Auth] Password change error:', err.message);
+    return res.status(500).json({ success: false, message: 'Unable to change password. Please try again.' });
+  }
+});
+
+// ================= ADMIN-ONLY COMPANY SETTINGS =================
+router.get('/admin/company-settings', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const [localCfg, globalCfg] = await Promise.all([
+      store.getLocalConfig(),
+      store.getGlobalConfig()
+    ]);
+    res.json({
+      success: true,
+      data: {
+        company: localCfg?.company || {},
+        bank: localCfg?.bank || {},
+        alertSettings: localCfg?.alertSettings || {},
+        globalConfig: {
+          usdRate: globalCfg?.usdRate ?? 330,
+          lang: globalCfg?.lang || 'en'
+        }
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/admin/company-settings', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { company, bank, alertSettings, globalConfig } = req.body || {};
+    const localUpdates = {};
+    if (company && typeof company === 'object') localUpdates.company = company;
+    if (bank && typeof bank === 'object') localUpdates.bank = bank;
+    if (alertSettings && typeof alertSettings === 'object') localUpdates.alertSettings = alertSettings;
+
+    let updatedLocal = null;
+    if (Object.keys(localUpdates).length > 0) {
+      updatedLocal = await store.updateLocalConfig(localUpdates);
+    } else {
+      updatedLocal = await store.getLocalConfig();
+    }
+
+    let updatedGlobal = null;
+    if (globalConfig && typeof globalConfig === 'object') {
+      const globalUpdates = {};
+      if (globalConfig.usdRate !== undefined) globalUpdates.usdRate = Number(globalConfig.usdRate) || 330;
+      if (globalConfig.lang) globalUpdates.lang = globalConfig.lang;
+      if (Object.keys(globalUpdates).length > 0) {
+        updatedGlobal = await store.updateGlobalConfig(globalUpdates);
+      }
+    }
+    if (!updatedGlobal) updatedGlobal = await store.getGlobalConfig();
+
+    res.json({
+      success: true,
+      data: {
+        company: updatedLocal?.company || {},
+        bank: updatedLocal?.bank || {},
+        alertSettings: updatedLocal?.alertSettings || {},
+        globalConfig: {
+          usdRate: updatedGlobal?.usdRate ?? 330,
+          lang: updatedGlobal?.lang || 'en'
+        },
+        localConfig: updatedLocal
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
 });
 
 // ================= SYSTEM / DB STATUS =================
@@ -44,7 +157,7 @@ router.get('/system/status', (req, res) => {
 });
 
 // ================= GLOBAL PATH: MACHINERY MASTER (GLOBAL WAREHOUSE) =================
-router.get('/global/machines', async (req, res) => {
+router.get('/global/machines', requireAuth, async (req, res) => {
   try {
     const machines = await store.getGlobalMachines();
     res.json(machines);
@@ -53,7 +166,7 @@ router.get('/global/machines', async (req, res) => {
   }
 });
 
-router.post('/global/machines', async (req, res) => {
+router.post('/global/machines', requireAuth, async (req, res) => {
   try {
     const created = await store.addGlobalMachine(req.body);
     res.status(201).json(created);
@@ -62,7 +175,7 @@ router.post('/global/machines', async (req, res) => {
   }
 });
 
-router.put('/global/machines/:id', async (req, res) => {
+router.put('/global/machines/:id', requireAuth, async (req, res) => {
   try {
     const updated = await store.updateGlobalMachine(req.params.id, req.body);
     res.json(updated);
@@ -71,7 +184,7 @@ router.put('/global/machines/:id', async (req, res) => {
   }
 });
 
-router.delete('/global/machines/:id', async (req, res) => {
+router.delete('/global/machines/:id', requireAuth, async (req, res) => {
   try {
     await store.deleteGlobalMachine(req.params.id);
     res.json({ success: true, message: `SKU ${req.params.id} removed.` });
@@ -80,7 +193,7 @@ router.delete('/global/machines/:id', async (req, res) => {
   }
 });
 
-router.post('/global/reset-baseline', async (req, res) => {
+router.post('/global/reset-baseline', requireAuth, requireAdmin, async (req, res) => {
   try {
     await store.resetGlobalBaseline();
     res.json({ success: true, message: 'System restored to 26-model baseline fleet.' });
@@ -90,7 +203,7 @@ router.post('/global/reset-baseline', async (req, res) => {
 });
 
 // ================= GLOBAL PATH: APPAREL CLIENTS =================
-router.get('/global/clients', async (req, res) => {
+router.get('/global/clients', requireAuth, async (req, res) => {
   try {
     const clients = await store.getGlobalClients();
     res.json(clients);
@@ -99,7 +212,7 @@ router.get('/global/clients', async (req, res) => {
   }
 });
 
-router.post('/global/clients', async (req, res) => {
+router.post('/global/clients', requireAuth, async (req, res) => {
   try {
     const created = await store.addGlobalClient(req.body);
     res.status(201).json(created);
@@ -108,7 +221,7 @@ router.post('/global/clients', async (req, res) => {
   }
 });
 
-router.put('/global/clients/:id', async (req, res) => {
+router.put('/global/clients/:id', requireAuth, async (req, res) => {
   try {
     const updated = await store.updateGlobalClient(req.params.id, req.body);
     res.json(updated);
@@ -117,7 +230,7 @@ router.put('/global/clients/:id', async (req, res) => {
   }
 });
 
-router.delete('/global/clients/:id', async (req, res) => {
+router.delete('/global/clients/:id', requireAuth, async (req, res) => {
   try {
     await store.deleteGlobalClient(req.params.id);
     res.json({ success: true, message: `Client ${req.params.id} removed.` });
@@ -127,7 +240,7 @@ router.delete('/global/clients/:id', async (req, res) => {
 });
 
 // ================= GLOBAL PATH: SALES & AUDIT LEDGER =================
-router.get('/global/sales', async (req, res) => {
+router.get('/global/sales', requireAuth, async (req, res) => {
   try {
     const sales = await store.getGlobalSales();
     res.json(sales);
@@ -136,7 +249,7 @@ router.get('/global/sales', async (req, res) => {
   }
 });
 
-router.post('/global/sales', async (req, res) => {
+router.post('/global/sales', requireAuth, async (req, res) => {
   try {
     const created = await store.addGlobalSale(req.body);
     res.status(201).json(created);
@@ -145,7 +258,7 @@ router.post('/global/sales', async (req, res) => {
   }
 });
 
-router.put('/global/sales/:id', async (req, res) => {
+router.put('/global/sales/:id', requireAuth, async (req, res) => {
   try {
     const updated = await store.updateGlobalSale(req.params.id, req.body);
     res.json(updated);
@@ -154,7 +267,7 @@ router.put('/global/sales/:id', async (req, res) => {
   }
 });
 
-router.delete('/global/sales/:id', async (req, res) => {
+router.delete('/global/sales/:id', requireAuth, async (req, res) => {
   try {
     await store.deleteGlobalSale(req.params.id);
     res.json({ success: true, message: `Sale #${req.params.id} permanently removed.` });
@@ -164,7 +277,7 @@ router.delete('/global/sales/:id', async (req, res) => {
 });
 
 // ================= GLOBAL PATH: PARTNER DISBURSEMENTS & SETTLEMENT =================
-router.get('/global/disbursements', async (req, res) => {
+router.get('/global/disbursements', requireAuth, async (req, res) => {
   try {
     const disbs = await store.getGlobalDisbursements();
     res.json(disbs);
@@ -173,7 +286,7 @@ router.get('/global/disbursements', async (req, res) => {
   }
 });
 
-router.post('/global/disbursements', async (req, res) => {
+router.post('/global/disbursements', requireAuth, async (req, res) => {
   try {
     const created = await store.addGlobalDisbursement(req.body);
     res.status(201).json(created);
@@ -182,7 +295,7 @@ router.post('/global/disbursements', async (req, res) => {
   }
 });
 
-router.put('/global/disbursements/:id', async (req, res) => {
+router.put('/global/disbursements/:id', requireAuth, async (req, res) => {
   try {
     const updated = await store.updateGlobalDisbursement(req.params.id, req.body);
     res.json(updated);
@@ -191,7 +304,7 @@ router.put('/global/disbursements/:id', async (req, res) => {
   }
 });
 
-router.delete('/global/disbursements/:id', async (req, res) => {
+router.delete('/global/disbursements/:id', requireAuth, async (req, res) => {
   try {
     await store.deleteGlobalDisbursement(req.params.id);
     res.json({ success: true, message: `Disbursement #${req.params.id} deleted.` });
@@ -201,7 +314,7 @@ router.delete('/global/disbursements/:id', async (req, res) => {
 });
 
 // ================= GLOBAL PATH: CONFIG (USD RATE & LANGUAGE) =================
-router.get('/global/config', async (req, res) => {
+router.get('/global/config', requireAuth, async (req, res) => {
   try {
     const cfg = await store.getGlobalConfig();
     res.json(cfg);
@@ -210,7 +323,7 @@ router.get('/global/config', async (req, res) => {
   }
 });
 
-router.put('/global/config', async (req, res) => {
+router.put('/global/config', requireAuth, async (req, res) => {
   try {
     const updated = await store.updateGlobalConfig(req.body);
     res.json(updated);
@@ -220,7 +333,7 @@ router.put('/global/config', async (req, res) => {
 });
 
 // ================= LOCAL PATH: MACHINERY MASTER (LOCAL YARD WAREHOUSE) =================
-router.get('/local/machines', async (req, res) => {
+router.get('/local/machines', requireAuth, requireAdmin, async (req, res) => {
   try {
     const machines = await store.getLocalMachines();
     res.json(machines);
@@ -229,7 +342,7 @@ router.get('/local/machines', async (req, res) => {
   }
 });
 
-router.post('/local/machines', async (req, res) => {
+router.post('/local/machines', requireAuth, requireAdmin, async (req, res) => {
   try {
     const created = await store.addLocalMachine(req.body);
     res.status(201).json(created);
@@ -238,7 +351,7 @@ router.post('/local/machines', async (req, res) => {
   }
 });
 
-router.put('/local/machines/:id', async (req, res) => {
+router.put('/local/machines/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const updated = await store.updateLocalMachine(req.params.id, req.body);
     res.json(updated);
@@ -247,7 +360,7 @@ router.put('/local/machines/:id', async (req, res) => {
   }
 });
 
-router.delete('/local/machines/:id', async (req, res) => {
+router.delete('/local/machines/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     await store.deleteLocalMachine(req.params.id);
     res.json({ success: true, message: `Local machine ${req.params.id} removed.` });
@@ -257,7 +370,7 @@ router.delete('/local/machines/:id', async (req, res) => {
 });
 
 // ================= LOCAL PATH: MASTER CUSTOMERS & FLEET AGREEMENTS =================
-router.get('/local/customers', async (req, res) => {
+router.get('/local/customers', requireAuth, requireAdmin, async (req, res) => {
   try {
     const customers = await store.getLocalCustomers();
     res.json(customers);
@@ -266,7 +379,7 @@ router.get('/local/customers', async (req, res) => {
   }
 });
 
-router.post('/local/customers', async (req, res) => {
+router.post('/local/customers', requireAuth, requireAdmin, async (req, res) => {
   try {
     const created = await store.addLocalCustomer(req.body);
     res.status(201).json(created);
@@ -275,7 +388,7 @@ router.post('/local/customers', async (req, res) => {
   }
 });
 
-router.put('/local/customers/:id', async (req, res) => {
+router.put('/local/customers/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const updated = await store.updateLocalCustomer(req.params.id, req.body);
     res.json(updated);
@@ -284,7 +397,7 @@ router.put('/local/customers/:id', async (req, res) => {
   }
 });
 
-router.delete('/local/customers/:id', async (req, res) => {
+router.delete('/local/customers/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     await store.deleteLocalCustomer(req.params.id);
     res.json({ success: true, message: `Customer ${req.params.id} deleted.` });
@@ -294,7 +407,7 @@ router.delete('/local/customers/:id', async (req, res) => {
 });
 
 // ================= LOCAL PATH: PAYMENTS =================
-router.get('/local/payments', async (req, res) => {
+router.get('/local/payments', requireAuth, requireAdmin, async (req, res) => {
   try {
     const payments = await store.getLocalPayments();
     res.json(payments);
@@ -303,7 +416,7 @@ router.get('/local/payments', async (req, res) => {
   }
 });
 
-router.post('/local/payments', async (req, res) => {
+router.post('/local/payments', requireAuth, requireAdmin, async (req, res) => {
   try {
     const created = await store.addLocalPayment(req.body);
     res.status(201).json(created);
@@ -312,7 +425,7 @@ router.post('/local/payments', async (req, res) => {
   }
 });
 
-router.put('/local/payments/:id', async (req, res) => {
+router.put('/local/payments/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const updated = await store.updateLocalPayment(req.params.id, req.body);
     res.json(updated);
@@ -321,7 +434,7 @@ router.put('/local/payments/:id', async (req, res) => {
   }
 });
 
-router.delete('/local/payments/:id', async (req, res) => {
+router.delete('/local/payments/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     await store.deleteLocalPayment(req.params.id);
     res.json({ success: true, message: `Payment ${req.params.id} removed.` });
@@ -331,7 +444,7 @@ router.delete('/local/payments/:id', async (req, res) => {
 });
 
 // ================= LOCAL PATH: SOURCING PARTNERS =================
-router.get('/local/partners', async (req, res) => {
+router.get('/local/partners', requireAuth, requireAdmin, async (req, res) => {
   try {
     const partners = await store.getLocalPartners();
     res.json(partners);
@@ -340,7 +453,7 @@ router.get('/local/partners', async (req, res) => {
   }
 });
 
-router.post('/local/partners', async (req, res) => {
+router.post('/local/partners', requireAuth, requireAdmin, async (req, res) => {
   try {
     const created = await store.addLocalPartner(req.body);
     res.status(201).json(created);
@@ -349,7 +462,7 @@ router.post('/local/partners', async (req, res) => {
   }
 });
 
-router.put('/local/partners/:id', async (req, res) => {
+router.put('/local/partners/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const updated = await store.updateLocalPartner(req.params.id, req.body);
     res.json(updated);
@@ -358,7 +471,7 @@ router.put('/local/partners/:id', async (req, res) => {
   }
 });
 
-router.delete('/local/partners/:id', async (req, res) => {
+router.delete('/local/partners/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     await store.deleteLocalPartner(req.params.id);
     res.json({ success: true, message: `Partner ${req.params.id} removed.` });
@@ -368,7 +481,7 @@ router.delete('/local/partners/:id', async (req, res) => {
 });
 
 // ================= LOCAL PATH: EXPENSES =================
-router.get('/local/expenses', async (req, res) => {
+router.get('/local/expenses', requireAuth, requireAdmin, async (req, res) => {
   try {
     const expenses = await store.getLocalExpenses();
     res.json(expenses);
@@ -377,7 +490,7 @@ router.get('/local/expenses', async (req, res) => {
   }
 });
 
-router.post('/local/expenses', async (req, res) => {
+router.post('/local/expenses', requireAuth, requireAdmin, async (req, res) => {
   try {
     const created = await store.addLocalExpense(req.body);
     res.status(201).json(created);
@@ -386,7 +499,7 @@ router.post('/local/expenses', async (req, res) => {
   }
 });
 
-router.put('/local/expenses/:id', async (req, res) => {
+router.put('/local/expenses/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const updated = await store.updateLocalExpense(req.params.id, req.body);
     res.json(updated);
@@ -395,7 +508,7 @@ router.put('/local/expenses/:id', async (req, res) => {
   }
 });
 
-router.delete('/local/expenses/:id', async (req, res) => {
+router.delete('/local/expenses/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     await store.deleteLocalExpense(req.params.id);
     res.json({ success: true, message: `Expense ${req.params.id} removed.` });
@@ -405,7 +518,7 @@ router.delete('/local/expenses/:id', async (req, res) => {
 });
 
 // ================= LOCAL PATH: CONFIG =================
-router.get('/local/config', async (req, res) => {
+router.get('/local/config', requireAuth, requireAdmin, async (req, res) => {
   try {
     const cfg = await store.getLocalConfig();
     res.json(cfg);
@@ -414,7 +527,7 @@ router.get('/local/config', async (req, res) => {
   }
 });
 
-router.put('/local/config', async (req, res) => {
+router.put('/local/config', requireAuth, requireAdmin, async (req, res) => {
   try {
     const updated = await store.updateLocalConfig(req.body);
     res.json(updated);
@@ -424,7 +537,7 @@ router.put('/local/config', async (req, res) => {
 });
 
 // ================= AUTOMATED DUE DATES & ALERTS ENGINE =================
-router.get('/alerts/overview', async (req, res) => {
+router.get('/alerts/overview', requireAuth, requireAdmin, async (req, res) => {
   try {
     const overview = await getAlertsOverview();
     res.json(overview);
@@ -433,7 +546,7 @@ router.get('/alerts/overview', async (req, res) => {
   }
 });
 
-router.post('/alerts/send/:customerId', async (req, res) => {
+router.post('/alerts/send/:customerId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const result = await triggerAlertEmailForCustomer(req.params.customerId);
     res.json(result);
@@ -442,7 +555,7 @@ router.post('/alerts/send/:customerId', async (req, res) => {
   }
 });
 
-router.post('/alerts/send-batch', async (req, res) => {
+router.post('/alerts/send-batch', requireAuth, requireAdmin, async (req, res) => {
   try {
     const result = await triggerBatchAlerts();
     res.json(result);
@@ -451,7 +564,7 @@ router.post('/alerts/send-batch', async (req, res) => {
   }
 });
 
-router.get('/alerts/logs', async (req, res) => {
+router.get('/alerts/logs', requireAuth, requireAdmin, async (req, res) => {
   try {
     const logs = await store.getAlertLogs(50);
     res.json(logs);
@@ -460,8 +573,8 @@ router.get('/alerts/logs', async (req, res) => {
   }
 });
 
-// Export Master Audit Data
-router.get('/system/export-audit', async (req, res) => {
+// Export Master Audit Data (Admin-Only; strictly excludes AdminAuth credentials/hashes)
+router.get('/system/export-audit', requireAuth, requireAdmin, async (req, res) => {
   try {
     const [
       globalMachines, globalSales, globalDisbursements, globalConfig,
@@ -497,7 +610,7 @@ router.get('/system/export-audit', async (req, res) => {
 });
 
 // ================= GLOBAL PATH: CHINA IMPORT & FINANCIAL SETTLEMENTS =================
-router.get('/global/china-shipments', async (req, res) => {
+router.get('/global/china-shipments', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipments = await store.getChinaShipments();
     res.json(shipments);
@@ -506,7 +619,7 @@ router.get('/global/china-shipments', async (req, res) => {
   }
 });
 
-router.get('/global/china-shipments/:id', async (req, res) => {
+router.get('/global/china-shipments/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: "China Shipment not found" });
@@ -516,7 +629,7 @@ router.get('/global/china-shipments/:id', async (req, res) => {
   }
 });
 
-router.post('/global/china-shipments', async (req, res) => {
+router.post('/global/china-shipments', requireAuth, requireAdmin, async (req, res) => {
   try {
     const created = await store.addChinaShipment(req.body);
     res.status(201).json(created);
@@ -525,7 +638,7 @@ router.post('/global/china-shipments', async (req, res) => {
   }
 });
 
-router.put('/global/china-shipments/:id', async (req, res) => {
+router.put('/global/china-shipments/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const updated = await store.updateChinaShipment(req.params.id, req.body);
     if (!updated) return res.status(404).json({ error: "Shipment not found" });
@@ -535,7 +648,7 @@ router.put('/global/china-shipments/:id', async (req, res) => {
   }
 });
 
-router.delete('/global/china-shipments/:id', async (req, res) => {
+router.delete('/global/china-shipments/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const result = await store.deleteChinaShipment(req.params.id);
     res.json(result);
@@ -545,7 +658,7 @@ router.delete('/global/china-shipments/:id', async (req, res) => {
 });
 
 // Inventory Goods Receipt & Stock Intake
-router.post('/global/china-shipments/:id/goods-receipt', async (req, res) => {
+router.post('/global/china-shipments/:id/goods-receipt', requireAuth, requireAdmin, async (req, res) => {
   try {
     const updated = await store.receiveChinaShipmentStock(req.params.id, req.body);
     res.json(updated);
@@ -555,7 +668,7 @@ router.post('/global/china-shipments/:id/goods-receipt', async (req, res) => {
 });
 
 // Record Partner Payment Receipt (Global Inflow)
-router.post('/global/china-shipments/:id/partner-receipts', async (req, res) => {
+router.post('/global/china-shipments/:id/partner-receipts', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: "Shipment not found" });
@@ -592,7 +705,7 @@ router.post('/global/china-shipments/:id/partner-receipts', async (req, res) => 
 });
 
 // Record Supplier Settlement to China (Outflow)
-router.post('/global/china-shipments/:id/supplier-payments', async (req, res) => {
+router.post('/global/china-shipments/:id/supplier-payments', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: "Shipment not found" });
@@ -639,7 +752,7 @@ router.post('/global/china-shipments/:id/supplier-payments', async (req, res) =>
 });
 
 // Record Cash Given to Intermediary (Advance)
-router.post('/global/china-shipments/:id/intermediary-advances', async (req, res) => {
+router.post('/global/china-shipments/:id/intermediary-advances', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: "Shipment not found" });
@@ -674,7 +787,7 @@ router.post('/global/china-shipments/:id/intermediary-advances', async (req, res
 });
 
 // Record Customs / Clearing Expense
-router.post('/global/china-shipments/:id/customs-expenses', async (req, res) => {
+router.post('/global/china-shipments/:id/customs-expenses', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: "Shipment not found" });
@@ -701,7 +814,7 @@ router.post('/global/china-shipments/:id/customs-expenses', async (req, res) => 
 });
 
 // ─── Partner Receipt: Delete by record id ───────────────────────────────────
-router.delete('/global/china-shipments/:id/partner-receipts/:recordId', async (req, res) => {
+router.delete('/global/china-shipments/:id/partner-receipts/:recordId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
@@ -713,7 +826,7 @@ router.delete('/global/china-shipments/:id/partner-receipts/:recordId', async (r
 });
 
 // ─── Partner Receipt: Edit by record id ─────────────────────────────────────
-router.put('/global/china-shipments/:id/partner-receipts/:recordId', async (req, res) => {
+router.put('/global/china-shipments/:id/partner-receipts/:recordId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
@@ -727,7 +840,7 @@ router.put('/global/china-shipments/:id/partner-receipts/:recordId', async (req,
 });
 
 // ─── Supplier Payment: Delete by record id ───────────────────────────────────
-router.delete('/global/china-shipments/:id/supplier-payments/:recordId', async (req, res) => {
+router.delete('/global/china-shipments/:id/supplier-payments/:recordId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
@@ -739,7 +852,7 @@ router.delete('/global/china-shipments/:id/supplier-payments/:recordId', async (
 });
 
 // ─── Supplier Payment: Edit by record id ────────────────────────────────────
-router.put('/global/china-shipments/:id/supplier-payments/:recordId', async (req, res) => {
+router.put('/global/china-shipments/:id/supplier-payments/:recordId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
@@ -753,7 +866,7 @@ router.put('/global/china-shipments/:id/supplier-payments/:recordId', async (req
 });
 
 // ─── Intermediary Advance: Delete by record id ───────────────────────────────
-router.delete('/global/china-shipments/:id/intermediary-advances/:recordId', async (req, res) => {
+router.delete('/global/china-shipments/:id/intermediary-advances/:recordId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
@@ -765,7 +878,7 @@ router.delete('/global/china-shipments/:id/intermediary-advances/:recordId', asy
 });
 
 // ─── Intermediary Advance: Edit by record id ─────────────────────────────────
-router.put('/global/china-shipments/:id/intermediary-advances/:recordId', async (req, res) => {
+router.put('/global/china-shipments/:id/intermediary-advances/:recordId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
@@ -779,7 +892,7 @@ router.put('/global/china-shipments/:id/intermediary-advances/:recordId', async 
 });
 
 // ─── Customs Expense: Delete by record id ────────────────────────────────────
-router.delete('/global/china-shipments/:id/customs-expenses/:recordId', async (req, res) => {
+router.delete('/global/china-shipments/:id/customs-expenses/:recordId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
@@ -791,7 +904,7 @@ router.delete('/global/china-shipments/:id/customs-expenses/:recordId', async (r
 });
 
 // ─── Customs Expense: Edit by record id ──────────────────────────────────────
-router.put('/global/china-shipments/:id/customs-expenses/:recordId', async (req, res) => {
+router.put('/global/china-shipments/:id/customs-expenses/:recordId', requireAuth, requireAdmin, async (req, res) => {
   try {
     const shipment = await store.getChinaShipment(req.params.id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });

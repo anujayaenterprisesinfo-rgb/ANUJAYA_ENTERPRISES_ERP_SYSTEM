@@ -9,7 +9,8 @@ import {
   LogOut, 
   ShieldCheck, 
   RotateCw,
-  RefreshCw
+  RefreshCw,
+  Settings
 } from 'lucide-react';
 import { CompanyLogo } from './BrandAssets';
 
@@ -25,7 +26,8 @@ export function Navbar({
   dbStatus,
   onExportAudit,
   onTriggerImport,
-  onRecalculateStock
+  onRecalculateStock,
+  onOpenCompanySettings
 }) {
   const isGlobal = currentPath === 'global';
   const isPartner = currentUser?.role === 'PARTNER';
@@ -196,9 +198,19 @@ export function Navbar({
               <span className="font-mono text-sky-300">{currentLang === 'en' ? 'සිංහල' : 'English'}</span>
             </button>
 
-            {/* Backup & Audit (Admin Only) */}
+            {/* Admin-Only Tools: Company Settings & Backup/Audit */}
             {currentUser?.role === 'ADMIN' && (
               <>
+                {onOpenCompanySettings && (
+                  <button
+                    onClick={onOpenCompanySettings}
+                    title="Company Settings & Security"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-carbon-850 hover:bg-emerald-950/70 border border-carbon-700 hover:border-emerald-700/70 text-slate-200 hover:text-emerald-300 text-xs font-bold transition shadow-sm"
+                  >
+                    <Settings className="w-4 h-4 text-emerald-400" />
+                    <span className="hidden sm:inline font-mono">Settings</span>
+                  </button>
+                )}
                 <button
                   onClick={onExportAudit}
                   title="Download Complete Audit JSON Backup"
