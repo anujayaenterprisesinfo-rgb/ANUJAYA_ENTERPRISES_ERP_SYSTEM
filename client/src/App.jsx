@@ -115,6 +115,7 @@ export default function App() {
 
   // Global Path State
   const [globalMachines, setGlobalMachines] = useState([]);
+  const [machineOwnershipRules, setMachineOwnershipRules] = useState([]);
   const [globalClients, setGlobalClients] = useState([]);
   const [globalSales, setGlobalSales] = useState([]);
   const [globalDisbursements, setGlobalDisbursements] = useState([]);
@@ -223,6 +224,7 @@ export default function App() {
       if (verifiedRole === 'ADMIN') {
         const [
           gMachinesRes,
+          gOwnershipRes,
           gSalesRes,
           gDisburseRes,
           gConfigRes,
@@ -237,6 +239,7 @@ export default function App() {
           logsRes
         ] = await Promise.all([
           api.getGlobalMachines(),
+          api.getMachineOwnershipRules(),
           api.getGlobalSales(),
           api.getGlobalDisbursements(),
           api.getGlobalConfig(),
@@ -252,6 +255,7 @@ export default function App() {
         ]);
 
         if (gMachinesRes.success) setGlobalMachines(gMachinesRes.data);
+        if (gOwnershipRes && gOwnershipRes.success) setMachineOwnershipRules(gOwnershipRes.data);
         if (gSalesRes.success) setGlobalSales(gSalesRes.data);
         if (gDisburseRes.success) setGlobalDisbursements(gDisburseRes.data);
         if (gConfigRes.success) setGlobalConfig(gConfigRes.data);
@@ -275,12 +279,14 @@ export default function App() {
         // PARTNER role: strictly fetch only authorized Global Enterprises endpoints
         const [
           gMachinesRes,
+          gOwnershipRes,
           gSalesRes,
           gDisburseRes,
           gConfigRes,
           gClientsRes
         ] = await Promise.all([
           api.getGlobalMachines(),
+          api.getMachineOwnershipRules(),
           api.getGlobalSales(),
           api.getGlobalDisbursements(),
           api.getGlobalConfig(),
@@ -288,6 +294,7 @@ export default function App() {
         ]);
 
         if (gMachinesRes.success) setGlobalMachines(gMachinesRes.data);
+        if (gOwnershipRes && gOwnershipRes.success) setMachineOwnershipRules(gOwnershipRes.data);
         if (gSalesRes.success) setGlobalSales(gSalesRes.data);
         if (gDisburseRes.success) setGlobalDisbursements(gDisburseRes.data);
         if (gConfigRes.success) setGlobalConfig(gConfigRes.data);
@@ -493,8 +500,21 @@ export default function App() {
       totalTaxes += qty * (parseFloat(machine.taxLKR) || 0);
       totalUnitsSold += qty;
 
-      // Profit sharing allocation per transaction
-      if (s.profitAllocation === 'GLOBAL_100') {
+      // Profit sharing allocation per transaction (supports item-linked ownership ratios or legacy split)
+      const hasExplicitRatio = s.anujayaProfitShare !== null && s.anujayaProfitShare !== undefined && s.globalProfitShare !== null && s.globalProfitShare !== undefined;
+      if (hasExplicitRatio) {
+        const aShare = saleNetProfit * Number(s.anujayaProfitShare);
+        const gShare = saleNetProfit * Number(s.globalProfitShare);
+        profitAnujaya += aShare;
+        profitGlobal += gShare;
+        if (Number(s.globalProfitShare) === 1 && Number(s.anujayaProfitShare) === 0) {
+          profitGlobal100 += saleNetProfit;
+        } else if (Number(s.anujayaProfitShare) === 1 && Number(s.globalProfitShare) === 0) {
+          profitAnujaya100 += saleNetProfit;
+        } else {
+          profitShared5050 += saleNetProfit;
+        }
+      } else if (s.profitAllocation === 'GLOBAL_100' || s.ownershipCategory === 'GLOBAL_EXCLUSIVE') {
         profitGlobal += saleNetProfit;
         profitGlobal100 += saleNetProfit;
       } else if (s.profitAllocation === 'ANUJAYA_100') {
@@ -2296,6 +2316,7 @@ export default function App() {
         initialData={selectedGlobalSale}
         sale={selectedGlobalSale}
         machines={globalMachines}
+        ownershipRules={machineOwnershipRules}
         clients={globalClients}
         usdRate={globalConfig.usdRate || 330}
         currentUser={currentUser}

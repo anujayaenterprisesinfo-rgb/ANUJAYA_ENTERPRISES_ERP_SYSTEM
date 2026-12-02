@@ -147,6 +147,7 @@ export const api = {
 
   // Global: Machines
   async getGlobalMachines() { return ensureArray(await req(`${API_BASE}/global/machines`)); },
+  async getMachineOwnershipRules() { return ensureArray(await req(`${API_BASE}/global/machine-ownership-rules`)); },
   async addGlobalMachine(data) { return req(`${API_BASE}/global/machines`, { method: 'POST', headers: J, body: JSON.stringify(data) }); },
   async updateGlobalMachine(id, data) { return req(`${API_BASE}/global/machines/${id}`, { method: 'PUT', headers: J, body: JSON.stringify(data) }); },
   async deleteGlobalMachine(id) { return req(`${API_BASE}/global/machines/${id}`, { method: 'DELETE' }); },

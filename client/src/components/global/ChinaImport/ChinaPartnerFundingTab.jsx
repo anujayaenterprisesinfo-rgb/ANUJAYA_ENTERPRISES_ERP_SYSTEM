@@ -1,16 +1,13 @@
-import React, { useState } from 'react';
-import { 
-  Users, 
-  DollarSign, 
-  PlusCircle, 
-  Calendar, 
-  FileText, 
-  CheckCircle2, 
+import React from 'react';
+import {
+  Users,
+  PlusCircle,
+  FileText,
   AlertCircle,
-  TrendingUp,
-  Building2,
   Pencil,
-  Trash2
+  Trash2,
+  ShieldCheck,
+  Info
 } from 'lucide-react';
 import { formatLKR } from '../../../utils/formatters';
 
@@ -18,28 +15,33 @@ export function ChinaPartnerFundingTab({ shipment, onOpenPartnerReceiptModal, on
   if (!shipment) return null;
 
   const receipts = shipment.partnerReceipts || [];
-  const partners = shipment.partners || [];
   const summary = shipment.financialSummary || {};
+  const isItemOwnership = summary.settlementMode === 'item_ownership' || shipment.settlementMode === 'item_ownership';
+  const partners = summary.partnersSummary || [];
+  const snapshot = summary.reportedSnapshot || shipment.reportedSettlementSnapshot || {};
+  const priority = summary.globalPriorityAllocation || {};
 
-  const totalInwardReceived = receipts.reduce((sum, r) => sum + (Number(r.amountLkr) || 0), 0);
-  const globalPartner = partners.find(p => p.name.includes("Global")) || partners[0] || {};
-  const globalTargetLkr = Number(globalPartner.targetLiabilityLkr) || (Number(summary.totalBudgetLkr || 73076096.80) * 0.50);
-  const globalRemainingDue = Math.max(0, globalTargetLkr - totalInwardReceived);
-  const globalProgress = globalTargetLkr > 0 ? (totalInwardReceived / globalTargetLkr) * 100 : 0;
+  const globalPartner = partners.find(p => p.partnerKey === 'GLOBAL' || (p.name || '').includes('Global')) || {};
+  const anujayaPartner = partners.find(p => p.partnerKey === 'ANUJAYA' || (p.name || '').toLowerCase().includes('anujaya')) || {};
+
+  const globalTargetLkr = Number(globalPartner.targetLiabilityLkr ?? summary.globalPayableShareLkr ?? 0);
+  const globalPaidLkr = Number(globalPartner.actualPaidLkr ?? summary.globalPaidSoFarLkr ?? 0);
+  const globalRemainingDue = Number(globalPartner.remainingDueLkr ?? summary.globalRemainingDueLkr ?? Math.max(0, globalTargetLkr - globalPaidLkr));
+  const globalProgress = Number(globalPartner.progressPercentValue ?? summary.globalProgressPct ?? (globalTargetLkr > 0 ? (globalPaidLkr / globalTargetLkr) * 100 : 0));
 
   return (
     <div className="space-y-6">
-      
+
       {/* Top Funding Summary Header */}
-      <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-4">
+      <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="font-display font-black text-lg text-white flex items-center gap-2">
               <Users className="w-5 h-5 text-sky-400" />
-              <span>Global Inflow Log & Partner Funding Commitments</span>
+              <span>Partner Settlement & Global Priority Allocation</span>
             </h3>
             <p className="text-xs text-slate-400 font-mono mt-0.5">
-              Tracking inward funds received from Global Apparel Solutions for Shipment {shipment.shipmentNo}
+              Tracking partner payable obligations, reported historical snapshot, and post-import inward receipts for {shipment.shipmentNo}
             </p>
           </div>
 
@@ -52,67 +54,155 @@ export function ChinaPartnerFundingTab({ shipment, onOpenPartnerReceiptModal, on
           </button>
         </div>
 
-        {/* 3 Metric Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono">
-          <div className="p-4 rounded-2xl bg-carbon-950 border border-carbon-800">
-            <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-bold">
-              Global Target Funding (50%)
-            </span>
-            <div className="text-lg font-black text-white mt-1">
-              {formatLKR(globalTargetLkr)}
+        {/* Side-by-Side Partner Settlement Cards */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 font-mono">
+          {/* Global Appearance */}
+          <div className="p-4 rounded-2xl bg-carbon-950 border border-sky-800/40 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-sm text-sky-300">
+                {globalPartner.name || 'Global Appearance (Pvt) Ltd'}
+              </span>
+              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-950 border border-amber-800 text-amber-300 font-bold">
+                {globalRemainingDue <= 0 ? '✓ Fully Settled' : `${globalProgress.toFixed(2)}% Paid`}
+              </span>
             </div>
-            <span className="text-[10px] text-slate-400 block mt-0.5">Agreed joint funding obligation</span>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <span className="text-[10px] text-slate-500 block">Payable Share</span>
+                <strong className="text-white">{formatLKR(globalTargetLkr)}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 block">Paid So Far</span>
+                <strong className="text-sky-300">{formatLKR(globalPaidLkr)}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 block">Remaining Due</span>
+                <strong className={globalRemainingDue > 0 ? 'text-rose-400' : 'text-emerald-400'}>
+                  {formatLKR(globalRemainingDue)}
+                </strong>
+              </div>
+            </div>
+            <div className="w-full h-2 rounded-full bg-carbon-800 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-sky-500 to-blue-500 transition-all duration-500"
+                style={{ width: `${Math.min(100, Math.max(0, globalProgress))}%` }}
+              />
+            </div>
+            <div className="text-[10px] text-slate-400 flex justify-between">
+              <span>Historical Reported: {formatLKR(snapshot.globalReportedPaidLkr ?? 0)}</span>
+              <span>Verified New Receipts: {formatLKR(summary.verifiedNewGlobalReceiptsLkr ?? 0)}</span>
+            </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-sky-950/40 border border-sky-800/40">
-            <span className="text-[10px] text-sky-400 uppercase tracking-wider block font-bold">
-              Cumulative Received to Date
-            </span>
-            <div className="text-lg font-black text-sky-300 mt-1">
-              {formatLKR(totalInwardReceived)}
+          {/* Anujaya Enterprises */}
+          <div className="p-4 rounded-2xl bg-carbon-950 border border-emerald-800/40 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-sm text-emerald-300">
+                {anujayaPartner.name || 'Anujaya Enterprises'}
+              </span>
+              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-950 border border-emerald-800 text-emerald-300 font-bold">
+                {anujayaPartner.statusLabel || '✓ Settled'}
+              </span>
             </div>
-            <span className="text-[10px] text-sky-400/80 block mt-0.5">
-              {globalProgress.toFixed(1)}% of total funding share
-            </span>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-rose-950/40 border border-rose-800/40">
-            <span className="text-[10px] text-rose-400 uppercase tracking-wider block font-bold">
-              Global Remaining Due
-            </span>
-            <div className="text-lg font-black text-rose-300 mt-1">
-              {formatLKR(globalRemainingDue)}
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <span className="text-[10px] text-slate-500 block">Payable Share (50% Shared)</span>
+                <strong className="text-white">{formatLKR(anujayaPartner.targetLiabilityLkr ?? summary.anujayaPayableShareLkr ?? 0)}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 block">Paid So Far</span>
+                <strong className="text-emerald-300">{formatLKR(anujayaPartner.actualPaidLkr ?? summary.anujayaPaidSoFarLkr ?? 0)}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 block">Remaining Due</span>
+                <strong className="text-emerald-400">{formatLKR(anujayaPartner.remainingDueLkr ?? summary.anujayaRemainingDueLkr ?? 0)}</strong>
+              </div>
             </div>
-            <span className="text-[10px] text-rose-400/80 block mt-0.5">
-              {globalRemainingDue <= 0 ? '✓ Fully Settled' : 'Pending Tranches'}
-            </span>
+            <div className="w-full h-2 rounded-full bg-carbon-800 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                style={{ width: `${Math.min(100, Math.max(0, Number(anujayaPartner.progressPercentValue ?? summary.anujayaProgressPct ?? 0)))}%` }}
+              />
+            </div>
+            <div className="text-[10px] text-slate-400 flex justify-between">
+              <span>Historical Reported: {formatLKR(snapshot.anujayaReportedPaidLkr ?? 0)}</span>
+              <span>Verified New Receipts: {formatLKR(summary.verifiedNewAnujayaReceiptsLkr ?? 0)}</span>
+            </div>
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="space-y-1 font-mono pt-1">
-          <div className="flex justify-between text-xs">
-            <span className="text-slate-400">Funding Fulfillment: Global Apparel Solutions</span>
-            <span className="font-bold text-sky-400">{globalProgress.toFixed(1)}%</span>
+        {/* Global Priority Allocation Breakdown (Item Ownership mode) */}
+        {isItemOwnership && (
+          <div className="p-4 rounded-2xl bg-carbon-950 border border-carbon-800 space-y-3 font-mono text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-purple-400" />
+                <span>Global Appearance Priority Allocation (Exclusive First, Shared Second)</span>
+              </span>
+              <span className="text-[10px] text-slate-400">Priority waterfall applied automatically</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl bg-carbon-900 border border-purple-800/40 space-y-1">
+                <div className="flex justify-between font-bold">
+                  <span className="text-purple-300">Priority 1: Global 100% Exclusive</span>
+                  <span className="text-white">{formatLKR(priority.exclusivePayableLkr ?? 0)}</span>
+                </div>
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>Priority Allocated Paid: <strong className="text-emerald-400">{formatLKR(priority.exclusivePaidLkr ?? 0)}</strong></span>
+                  <span>Remaining: <strong className="text-amber-300">{formatLKR(priority.exclusiveRemainingLkr ?? 0)}</strong></span>
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-carbon-900 border border-sky-800/40 space-y-1">
+                <div className="flex justify-between font-bold">
+                  <span className="text-sky-300">Priority 2: Global 50% Share of Shared</span>
+                  <span className="text-white">{formatLKR(priority.sharedPayableLkr ?? 0)}</span>
+                </div>
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>Priority Allocated Paid: <strong className="text-emerald-400">{formatLKR(priority.sharedPaidLkr ?? 0)}</strong></span>
+                  <span>Remaining: <strong className="text-rose-400">{formatLKR(priority.sharedRemainingLkr ?? 0)}</strong></span>
+                </div>
+              </div>
+            </div>
+            {Number(priority.overpaymentLkr || 0) > 0 && (
+              <div className="p-2.5 rounded-xl bg-amber-950/50 border border-amber-800 text-amber-300 text-[11px] flex justify-between">
+                <span>Excess Overpayment Balance (Above Combined Global Payable):</span>
+                <strong>{formatLKR(priority.overpaymentLkr)}</strong>
+              </div>
+            )}
           </div>
-          <div className="w-full h-2.5 rounded-full bg-carbon-950 border border-carbon-800 overflow-hidden">
-            <div 
-              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-blue-500 transition-all duration-500"
-              style={{ width: `${Math.min(100, Math.max(0, globalProgress))}%` }}
-            />
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Inward Receipts Table */}
+      {/* Reported Historical Settlement Snapshot Banner */}
+      {Number(snapshot.totalReportedPaidLkr || 0) > 0 && (
+        <div className="p-5 rounded-3xl bg-amber-950/20 border border-amber-800/50 space-y-2 font-mono text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-amber-300 flex items-center gap-2">
+              <Info className="w-4 h-4" />
+              <span>{snapshot.asOfLabel || 'Reported Historical Settlement — Excel Meeting Summary'}</span>
+            </span>
+            <span className="text-[10px] px-2 py-0.5 rounded bg-amber-950 border border-amber-800 text-amber-300">
+              Source Summary (No Fabricated Receipts)
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-300">
+            Historical paid figures imported directly from sheet <strong className="text-white">{snapshot.sourceWorksheet || 'China Payment & Settlement'}</strong>:
+            Global Appearance <strong className="text-sky-300">{formatLKR(snapshot.globalReportedPaidLkr)}</strong> +
+            Anujaya Enterprises <strong className="text-emerald-300">{formatLKR(snapshot.anujayaReportedPaidLkr)}</strong> =
+            Total <strong className="text-white">{formatLKR(snapshot.totalReportedPaidLkr)}</strong>. Individual bank slips should only be logged below for new verified receipts without double-counting historical totals.
+          </p>
+        </div>
+      )}
+
+      {/* Official Post-Import Inward Receipts Table */}
       <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-4">
         <div className="flex items-center justify-between">
           <h4 className="font-display font-black text-sm text-white flex items-center gap-2">
             <FileText className="w-4 h-4 text-emerald-400" />
-            <span>Official Inward Receipts Log (Global Inflow Log)</span>
+            <span>Verified Partner Receipts Log (New Post-Import Tranches)</span>
           </h4>
           <span className="text-xs text-slate-400 font-mono">
-            Total {receipts.length} Receipt Entry
+            {receipts.length} Verified Receipt Entries
           </span>
         </div>
 
@@ -127,7 +217,7 @@ export function ChinaPartnerFundingTab({ shipment, onOpenPartnerReceiptModal, on
                 <th className="py-3 px-4">Bank Reference / Account Details</th>
                 <th className="py-3 px-3 text-right">Amount (LKR)</th>
                 <th className="py-3 px-3 text-center">Status</th>
-                <th className="py-3 px-4">Special Notes</th>
+                <th className="py-3 px-4">Notes</th>
                 <th className="py-3 px-3 text-center">Actions</th>
               </tr>
             </thead>
@@ -135,7 +225,7 @@ export function ChinaPartnerFundingTab({ shipment, onOpenPartnerReceiptModal, on
               {receipts.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-slate-500">
-                    No inward funding receipts recorded yet for this shipment.
+                    No individual post-import partner receipts recorded yet. Historical summary payments are tracked in the Reported Snapshot banner above.
                   </td>
                 </tr>
               ) : (
@@ -180,11 +270,10 @@ export function ChinaPartnerFundingTab({ shipment, onOpenPartnerReceiptModal, on
           </table>
         </div>
 
-        {/* Footnote Rule */}
         <div className="p-3.5 bg-carbon-950 border border-carbon-800 rounded-xl text-xs font-mono text-slate-400 flex items-start gap-2">
           <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <span>
-            <strong>Financial Control Rule:</strong> Receiving inward funds from a partner does <em>NOT</em> automatically mark the China supplier invoice as paid. Inward receipts must be independently routed through overseas intermediaries or direct bank TT wires.
+            <strong>Financial Control Rule:</strong> Historical reported totals and newly recorded partner receipts are reconciled strictly without double-counting, and supplier remittances must be recorded independently in Supplier Outflows.
           </span>
         </div>
       </div>

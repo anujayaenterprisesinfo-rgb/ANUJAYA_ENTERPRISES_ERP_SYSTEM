@@ -3,7 +3,8 @@ const mongoose = require('mongoose');
 const ChinaShipmentItemSchema = new mongoose.Schema({
   id: { type: String, required: true },
   sku: { type: String, required: true },
-  brand: { type: String, default: "JUKI" },
+  sourceSku: { type: String, default: "" },
+  brand: { type: String, default: "" },
   model: { type: String, required: true },
   name: { type: String, default: "" },
   category: { type: String, default: "Sewing Machinery" },
@@ -13,8 +14,28 @@ const ChinaShipmentItemSchema = new mongoose.Schema({
   qtyReceived: { type: Number, default: 0 },
   unitFobUsd: { type: Number, default: 0 },
   totalFobUsd: { type: Number, default: 0 },
+  lkrBaseUnitCost: { type: Number, default: 0 },
+  sourceCostOverrideLkr: { type: Number, default: 0 },
+  totalSupplierCostLkr: { type: Number, default: 0 },
+  taxPerUnitLkr: { type: Number, default: 0 },
+  totalEstimatedTaxLkr: { type: Number, default: 0 },
+  estimatedLandedUnitCostLkr: { type: Number, default: 0 },
+  estimatedLandedCostLkr: { type: Number, default: 0 },
   allocatedLandedCostLkr: { type: Number, default: 0 },
-  globalMachineId: { type: String, default: "" }, // Link to GlobalMachine id (e.g. M-01)
+  ownershipCategory: {
+    type: String,
+    enum: ['SHARED', 'GLOBAL_EXCLUSIVE'],
+    default: 'SHARED'
+  },
+  anujayaCostShare: { type: Number, default: 0.5 },
+  globalCostShare: { type: Number, default: 0.5 },
+  anujayaProfitShare: { type: Number, default: 0.5 },
+  globalProfitShare: { type: Number, default: 0.5 },
+  globalMachineId: { type: String, default: "" }, // Matched GlobalMachine id (e.g. M-01, M-28)
+  sourceWorksheet: { type: String, default: "" },
+  sourceRow: { type: Number, default: 0 },
+  mappingStatus: { type: String, default: "unmapped" },
+  conflictDetails: { type: String, default: "" },
   stockIntakeStatus: { 
     type: String, 
     enum: ['pending', 'partially_received', 'received'], 
@@ -24,9 +45,12 @@ const ChinaShipmentItemSchema = new mongoose.Schema({
 
 const PartnerAgreementSchema = new mongoose.Schema({
   partnerId: { type: String, required: true },
-  name: { type: String, required: true }, // e.g. "Global Apparel Solutions" or "Our Company"
+  partnerKey: { type: String, default: "" }, // "ANUJAYA" | "GLOBAL"
+  name: { type: String, required: true }, // e.g. "Global Appearance (Pvt) Ltd" or "Anujaya Enterprises"
   role: { type: String, default: "Joint Funding Partner" },
   agreedRatio: { type: Number, required: true, default: 0.50 }, // 0.50 = 50%
+  payableShareLkr: { type: Number, default: 0 },
+  reportedPaidBaseLkr: { type: Number, default: 0 },
   targetLiabilityLkr: { type: Number, default: 0 },
   notes: { type: String, default: "" }
 }, { _id: false });
@@ -161,12 +185,34 @@ const ChinaShipmentSchema = new mongoose.Schema({
     default: 'received' 
   },
   
-  // Financial Budgeting & FOB
-  totalUnits: { type: Number, default: 472 },
-  fobUsd: { type: Number, default: 206316.96 },
+  // Financial Budgeting, Settlement Mode & FOB
+  settlementMode: {
+    type: String,
+    enum: ['shipment_ratio', 'item_ownership'],
+    default: 'shipment_ratio'
+  },
+  totalUnits: { type: Number, default: 0 },
+  fobUsd: { type: Number, default: 0 },
   budgetUsdRate: { type: Number, default: 330.00 },
-  budgetCustomsLkr: { type: Number, default: 4991500.00 },
-  budgetTotalLiabilityLkr: { type: Number, default: 73076096.80 },
+  sourceCostAdjustmentLkr: { type: Number, default: 0 },
+  totalSupplierCostLkr: { type: Number, default: 0 },
+  estimatedTaxTotalLkr: { type: Number, default: 0 },
+  estimatedLandedCostTotalLkr: { type: Number, default: 0 },
+  budgetCustomsLkr: { type: Number, default: 0 },
+  budgetTotalLiabilityLkr: { type: Number, default: 0 },
+
+  // Reported Historical Settlement Snapshot (Excel Meeting Summary, distinct from verified ledger txns)
+  reportedSettlementSnapshot: {
+    asOfLabel: { type: String, default: "" },
+    sourceWorksheet: { type: String, default: "" },
+    anujayaReportedPaidLkr: { type: Number, default: 0 },
+    anujayaReportedStatus: { type: String, default: "" },
+    globalReportedPaidLkr: { type: Number, default: 0 },
+    globalReportedStatus: { type: String, default: "" },
+    totalReportedPaidLkr: { type: Number, default: 0 },
+    reportedRemainingBalanceLkr: { type: Number, default: 0 },
+    allocationRule: { type: String, default: "" }
+  },
   
   // Workflows A to F Embedded Collections
   items: [ChinaShipmentItemSchema],
@@ -179,9 +225,19 @@ const ChinaShipmentSchema = new mongoose.Schema({
   goodsReceipts: [GoodsReceiptSchema],
   auditLogs: [AuditLogSchema],
 
-  // Flags & Metadata
+  // Flags & Import Metadata
   isHistorical: { type: Boolean, default: false },
-  historicalSourceWorkbook: { type: String, default: "China.xlsx" },
+  historicalSourceWorkbook: { type: String, default: "" },
+  importMetadata: {
+    importId: { type: String, default: "" },
+    sourceFileName: { type: String, default: "" },
+    workbookChecksum: { type: String, default: "" },
+    importedAt: { type: String, default: "" },
+    importedBy: { type: String, default: "" },
+    reconciled: { type: Boolean, default: false },
+    dryRunVerified: { type: Boolean, default: false },
+    externalLinkWarnings: [String]
+  },
   historicalReviewFlags: [{
     recordId: String,
     entityType: String,

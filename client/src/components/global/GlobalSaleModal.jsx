@@ -22,6 +22,7 @@ export function GlobalSaleModal({
   sale = null, // alternate prop name from App.jsx
   prefilledMachineId = null,
   machines = [],
+  ownershipRules = [],
   clients = [],
   usdRate = 330,
   onClose,
@@ -34,7 +35,13 @@ export function GlobalSaleModal({
   const activeData = initialData || sale;
   const effectiveMode = (activeData && activeData.id) ? 'EDIT' : (mode || 'ADD');
 
-  const [machineId, setMachineId] = useState(() => activeData?.machineId || prefilledMachineId || (machines[0]?.id || ''));
+  const resolveRule = (mId) =>
+    (ownershipRules || []).find(r => r.globalMachineId === mId || r.sourceSku === mId) || null;
+
+  const initialMachineId = activeData?.machineId || prefilledMachineId || (machines[0]?.id || '');
+  const initialRule = resolveRule(initialMachineId);
+
+  const [machineId, setMachineId] = useState(() => initialMachineId);
   const [qty, setQty] = useState(() => activeData?.qty || 1);
   const [unitPrice, setUnitPrice] = useState(() => activeData?.unitPrice || 0);
   
@@ -45,8 +52,12 @@ export function GlobalSaleModal({
   const [region, setRegion] = useState(() => activeData?.region || 'Colombo / Western Province');
   const [isClientLocked, setIsClientLocked] = useState(true);
 
-  // Profit sharing allocation state
-  const [profitAllocation, setProfitAllocation] = useState(() => activeData?.profitAllocation || 'CONSORTIUM_50_50');
+  // Profit sharing allocation state (auto-defaults from item ownership on ADD)
+  const [profitAllocation, setProfitAllocation] = useState(() => {
+    if (activeData?.profitAllocation) return activeData.profitAllocation;
+    if (effectiveMode === 'ADD' && initialRule?.ownershipCategory === 'GLOBAL_EXCLUSIVE') return 'GLOBAL_100';
+    return 'CONSORTIUM_50_50';
+  });
 
   const [payment, setPayment] = useState(() => activeData?.payment || 'Bank Wire / SLIPS');
   const [paymentStatus, setPaymentStatus] = useState(() => activeData?.paymentStatus || 'PAID');
@@ -73,7 +84,14 @@ export function GlobalSaleModal({
       setRegion(activeData?.region || 'Colombo / Western Province');
       setIsClientLocked(Boolean(targetClientId || activeData?.customer));
 
-      setProfitAllocation(activeData?.profitAllocation || 'CONSORTIUM_50_50');
+      const defaultRule = resolveRule(targetMachineId);
+      if (activeData?.profitAllocation) {
+        setProfitAllocation(activeData.profitAllocation);
+      } else if (effectiveMode === 'ADD' && defaultRule?.ownershipCategory === 'GLOBAL_EXCLUSIVE') {
+        setProfitAllocation('GLOBAL_100');
+      } else {
+        setProfitAllocation('CONSORTIUM_50_50');
+      }
       setPayment(activeData?.payment || 'Bank Wire / SLIPS');
       setPaymentStatus(activeData?.paymentStatus || 'PAID');
       setPaidAmount(activeData?.paidAmount || 0);
@@ -162,6 +180,12 @@ export function GlobalSaleModal({
 
     const assignedId = activeData?.id || `INV-${Math.floor(100000 + Math.random() * 900000)}`;
 
+    const matchedRule = resolveRule(machineId);
+    const derivedAnujayaShare =
+      profitAllocation === 'GLOBAL_100' ? 0 : profitAllocation === 'ANUJAYA_100' ? 1 : 0.5;
+    const derivedGlobalShare =
+      profitAllocation === 'GLOBAL_100' ? 1 : profitAllocation === 'ANUJAYA_100' ? 0 : 0.5;
+
     const payload = {
       id: assignedId,
       date,
@@ -176,6 +200,12 @@ export function GlobalSaleModal({
       phone: phone.trim(),
       region,
       profitAllocation,
+      ownershipCategory: activeData?.ownershipCategory || matchedRule?.ownershipCategory || (profitAllocation === 'GLOBAL_100' ? 'GLOBAL_EXCLUSIVE' : 'SHARED'),
+      anujayaProfitShare: activeData?.anujayaProfitShare ?? derivedAnujayaShare,
+      globalProfitShare: activeData?.globalProfitShare ?? derivedGlobalShare,
+      sourceShipmentId: activeData?.sourceShipmentId || matchedRule?.sourceShipmentId || '',
+      sourceShipmentItemId: activeData?.sourceShipmentItemId || matchedRule?.sourceShipmentItemId || '',
+      sourceSku: activeData?.sourceSku || matchedRule?.sourceSku || '',
       payment,
       paymentStatus,
       paidAmount: paymentStatus === 'PAID' ? totalRevenue : (parseFloat(paidAmount) || 0),
@@ -226,9 +256,14 @@ export function GlobalSaleModal({
             <select
               value={machineId}
               onChange={(e) => {
-                setMachineId(e.target.value);
-                const m = machines.find(x => x.id === e.target.value);
+                const nextId = e.target.value;
+                setMachineId(nextId);
+                const m = machines.find(x => x.id === nextId);
                 if (m) setUnitPrice(m.wholesalePrice || m.retailPrice || 0);
+                if (effectiveMode === 'ADD') {
+                  const rule = resolveRule(nextId);
+                  setProfitAllocation(rule?.ownershipCategory === 'GLOBAL_EXCLUSIVE' ? 'GLOBAL_100' : 'CONSORTIUM_50_50');
+                }
               }}
               className="w-full p-3 rounded-xl bg-carbon-900 border border-carbon-700 text-white font-mono focus:outline-none focus:border-emerald-500 shadow-inner"
             >
@@ -318,7 +353,11 @@ export function GlobalSaleModal({
                 <span>Profit Sharing Allocation</span>
               </label>
               <span className="text-[10px] font-mono text-slate-400">
-                Determines consortium ledger reconciliation
+                {resolveRule(machineId)?.ownershipCategory === 'GLOBAL_EXCLUSIVE'
+                  ? `Linked Shipment Ownership: Global Exclusive (${resolveRule(machineId)?.sourceSku})`
+                  : resolveRule(machineId)?.ownershipCategory === 'SHARED'
+                  ? `Linked Shipment Ownership: Shared 50/50 (${resolveRule(machineId)?.sourceSku})`
+                  : 'Determines consortium ledger reconciliation'}
               </span>
             </div>
 

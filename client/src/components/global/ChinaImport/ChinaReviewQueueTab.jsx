@@ -1,47 +1,51 @@
 import React from 'react';
-import { 
-  AlertTriangle, 
-  CheckCircle2, 
-  FileSpreadsheet, 
-  ShieldCheck, 
-  FileText, 
-  HelpCircle,
-  Clock,
-  ArrowRight
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ShieldCheck,
+  Clock
 } from 'lucide-react';
-import { formatLKR } from '../../../utils/formatters';
 
 export function ChinaReviewQueueTab({ shipment, onResolveFlag }) {
   if (!shipment) return null;
 
   const reviewFlags = shipment.historicalReviewFlags || [];
+  const isItemOwnership = shipment.settlementMode === 'item_ownership' || shipment.financialSummary?.settlementMode === 'item_ownership';
 
-  const defectCorrections = [
-    {
-      title: "Missing 'Our Company' Contribution Calculation",
-      issue: "Excel cell E16 had a blank/zero formula for Our Company contribution, distorting live cash flow position.",
-      correction: "Implemented live formula: Our Net Cash Contributed = Total Settled to China - Total Received from Global."
-    },
-    {
-      title: "Double-Application of FX Rates",
-      issue: "In Excel China Outflow rows, some converted LKR amounts were multiplied by the FX rate twice in cumulative columns.",
-      correction: "Applied exact single multiplication: Foreign Amount × Applied FX Rate, with safe decimal rounding."
-    },
-    {
-      title: "Cash-Only Intermediary Advances Without Foreign Remittance",
-      issue: "Friend 2 advances of LKR 10,000 (R23) and LKR 190,000 (R26) were handed over as cash with no corresponding China wire.",
-      correction: "Built independent dual ledger. Cash advances credit the friend's account while foreign wires debit it, calculating true net balance (-LKR 52,690)."
-    },
-    {
-      title: "Mismatched Partnership vs Shipment Totals",
-      issue: "Master Dashboard remaining total LKR 42,541,798.70 was confused between unallocated budget and supplier payable.",
-      correction: "Separated Total Liability Budget remaining from verified Original Supplier FOB payable in USD ($113,788.79)."
-    }
-  ];
+  const reconciliationControls = isItemOwnership
+    ? [
+        {
+          title: 'Excel Source Cost Override Detection (M-11)',
+          issue: 'Row 15 (M-11 Brother DLN-6390-7) stores literal 746,028.00 LKR in G15 instead of formula 2,260 USD × 330 = 745,800.00 LKR (+228.00 LKR variance).',
+          correction: 'Preserved authoritative workbook supplier cost (70,734,592.80 LKR total) while tracking +228.00 LKR sourceCostOverrideLkr transparently.'
+        },
+        {
+          title: 'Safe GlobalMachine Catalog Mapping vs SKU Conflicts',
+          issue: 'Existing GlobalMachine catalog has SKU numbering differences (e.g. Excel M-11→M-28, M-21 New HMC Motor vs catalog M-21 PEGASUS CW664-35 Left Knife).',
+          correction: 'Matched items safely by normalized model & brand similarity without overwriting existing GlobalMachine stock or duplicating items.'
+        },
+        {
+          title: 'Estimated Tax vs Supplier Balance Separation',
+          issue: 'Combined per-unit tax total (5,088,000.00 LKR) must contribute to estimated landed cost (75,822,592.80 LKR) without inflating China supplier debt.',
+          correction: 'Tracked estimatedTaxTotalLkr separately so supplier liability remains strictly 70,734,592.80 LKR (24,233,843.30 LKR due).'
+        },
+        {
+          title: 'Reported Historical Totals vs Verified Ledger Entries',
+          issue: 'Excel summary reported payments (Global 33,917,478.10; Anujaya 12,583,271.40) and external link B12/D12/F12 lack individual bank wire dates/receipts.',
+          correction: 'Modeled as Reported Historical Snapshot without fabricating transactions, applying Global Exclusive-first priority waterfall cleanly.'
+        }
+      ]
+    : [
+        {
+          title: 'Independent Partner vs Supplier Payable Accounting',
+          issue: 'Master dashboard remaining liability cannot mix unallocated customs budgets with original supplier payable.',
+          correction: 'Separated supplier cost obligations, customs clearing budgets, and itemized intermediary ledgers.'
+        }
+      ];
 
   return (
     <div className="space-y-6 font-mono text-xs">
-      
+
       {/* Header Banner */}
       <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-4">
         <div className="flex items-center gap-3">
@@ -49,20 +53,20 @@ export function ChinaReviewQueueTab({ shipment, onResolveFlag }) {
             <AlertTriangle className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="font-display font-black text-lg text-white font-sans flex items-center gap-2">
-              <span>Historical Excel Import Audit & Reconciliation Queue</span>
+            <h3 className="font-display font-black text-lg text-white font-sans flex flex-wrap items-center gap-2">
+              <span>Workbook Import Audit & Reconciliation Queue</span>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-950 border border-amber-800 text-amber-300">
-                Source: China.xlsx
+                Source: {shipment.historicalSourceWorkbook || 'Direct Entry'}
               </span>
             </h3>
             <p className="text-xs text-slate-400 font-mono mt-0.5">
-              Reviewing ambiguous, cash-only, and manually adjusted transactions imported from the reference workbook
+              Inspecting workbook formula overrides, GlobalMachine catalog mappings, blank fields, and external reference warnings
             </p>
           </div>
         </div>
       </div>
 
-      {/* Flagged Transactions Queue */}
+      {/* Flagged Items Queue */}
       <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-4">
         <h4 className="font-display font-black text-sm text-white font-sans flex items-center gap-2">
           <Clock className="w-4 h-4 text-amber-400" />
@@ -74,7 +78,7 @@ export function ChinaReviewQueueTab({ shipment, onResolveFlag }) {
             const isResolved = flag.status === 'Resolved';
 
             return (
-              <div 
+              <div
                 key={idx}
                 className="p-4 rounded-2xl bg-carbon-950 border border-carbon-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
@@ -99,8 +103,8 @@ export function ChinaReviewQueueTab({ shipment, onResolveFlag }) {
                   <button
                     onClick={() => onResolveFlag(flag.recordId, isResolved ? 'Open' : 'Resolved')}
                     className={`px-3 py-1.5 rounded-xl font-bold transition text-xs flex items-center gap-1.5 ${
-                      isResolved 
-                        ? 'bg-carbon-800 text-slate-400 hover:text-white' 
+                      isResolved
+                        ? 'bg-carbon-800 text-slate-400 hover:text-white'
                         : 'bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800'
                     }`}
                   >
@@ -114,28 +118,25 @@ export function ChinaReviewQueueTab({ shipment, onResolveFlag }) {
         </div>
       </div>
 
-      {/* Corrected Excel Defects Reference */}
+      {/* Controls & Safeguards Applied */}
       <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-4">
         <h4 className="font-display font-black text-sm text-white font-sans flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span>Accounting Formula Integrity & Corrections Applied</span>
+          <span>Accounting & Data Integrity Controls Applied</span>
         </h4>
-        <p className="text-xs text-slate-400 font-sans">
-          The following defects in `China.xlsx` were identified and safely corrected in this production financial module:
-        </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {defectCorrections.map((d, idx) => (
+          {reconciliationControls.map((d, idx) => (
             <div key={idx} className="p-4 rounded-2xl bg-carbon-950 border border-carbon-800 space-y-2">
               <span className="font-bold text-white font-sans block text-xs">
                 {idx + 1}. {d.title}
               </span>
               <div className="text-[11px] space-y-1">
                 <p className="text-rose-400">
-                  <strong className="text-rose-500">Defect in Excel: </strong>{d.issue}
+                  <strong className="text-rose-500">Workbook Note: </strong>{d.issue}
                 </p>
                 <p className="text-emerald-400">
-                  <strong className="text-emerald-500">ERP Engine Fix: </strong>{d.correction}
+                  <strong className="text-emerald-500">ERP Control: </strong>{d.correction}
                 </p>
               </div>
             </div>

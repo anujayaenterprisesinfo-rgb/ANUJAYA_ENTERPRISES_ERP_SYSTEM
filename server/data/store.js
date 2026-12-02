@@ -724,6 +724,42 @@ const store = {
     return log;
   },
 
+  async getMachineOwnershipRules() {
+    const extractRules = (shipments = []) => {
+      const rules = [];
+      for (const s of shipments) {
+        if (s.settlementMode !== 'item_ownership') continue;
+        for (const item of (s.items || [])) {
+          const targetId = item.globalMachineId || item.sku || item.sourceSku;
+          if (!targetId) continue;
+          rules.push({
+            globalMachineId: targetId,
+            sourceSku: item.sourceSku || item.sku || '',
+            ownershipCategory: item.ownershipCategory || 'SHARED',
+            anujayaProfitShare: item.ownershipCategory === 'GLOBAL_EXCLUSIVE' ? 0 : (item.anujayaProfitShare ?? 0.5),
+            globalProfitShare: item.ownershipCategory === 'GLOBAL_EXCLUSIVE' ? 1 : (item.globalProfitShare ?? 0.5),
+            sourceShipmentId: s.id,
+            sourceShipmentItemId: item.id
+          });
+        }
+      }
+      return rules;
+    };
+
+    if (isDbActive()) {
+      try {
+        const list = await ChinaShipment.find({ settlementMode: 'item_ownership' })
+          .select('id shipmentNo settlementMode items')
+          .lean();
+        return extractRules(list);
+      } catch (err) {
+        console.warn('[Store] getMachineOwnershipRules DB error:', err.message);
+        throw err;
+      }
+    }
+    return extractRules(loadFallbackStore().chinaShipments || []);
+  },
+
   // ═══════════════ CHINA IMPORT SHIPMENTS ═══════════════
   async getChinaShipments() {
     if (isDbActive()) {

@@ -1,48 +1,42 @@
 import React from 'react';
-import { 
-  ShieldAlert, 
-  PlusCircle, 
-  TrendingUp, 
-  DollarSign, 
-  FileText, 
-  CheckCircle2, 
-  Boxes,
-  Layers,
-  Calculator,
-  ArrowRight,
+import {
+  ShieldAlert,
+  PlusCircle,
+  FileText,
   Pencil,
-  Trash2
+  Trash2,
+  Info
 } from 'lucide-react';
-import { formatLKR, formatUSD } from '../../../utils/formatters';
+import { formatLKR } from '../../../utils/formatters';
 
 export function ChinaCustomsExpensesTab({ shipment, onOpenCustomsExpenseModal, onEditCustomsExpense, onDeleteCustomsExpense }) {
   if (!shipment) return null;
 
   const expenses = shipment.customsExpenses || [];
   const summary = shipment.financialSummary || {};
+  const isItemOwnership = summary.settlementMode === 'item_ownership' || shipment.settlementMode === 'item_ownership';
 
-  const totalCustomsBudget = Number(summary.budgetCustomsLkr) || 4991500;
-  const totalActualPaid = expenses.reduce((sum, e) => sum + (Number(e.actualLkr || e.estimatedLkr) || 0), 0);
-  const variance = totalCustomsBudget - totalActualPaid;
-
-  const fobUsd = Number(shipment.fobUsd) || 206316.96;
-  const budgetUsdRate = Number(shipment.budgetUsdRate) || 330;
-  const totalLandedCost = (fobUsd * budgetUsdRate) + totalActualPaid;
-  const landedCostPerUnit = shipment.totalUnits > 0 ? Math.round(totalLandedCost / shipment.totalUnits) : 0;
+  const totalEstimatedTaxLkr = Number(summary.estimatedTaxTotalLkr ?? summary.budgetCustomsLkr ?? 0);
+  const totalActualCustomsPaid = Number(summary.totalCustomsActual ?? expenses.reduce((sum, e) => sum + (Number(e.actualLkr || e.estimatedLkr) || 0), 0));
+  const totalSupplierCostLkr = Number(summary.totalSupplierCostLkr ?? ((Number(shipment.fobUsd) || 0) * (Number(shipment.budgetUsdRate) || 330)));
+  const estimatedLandedTotal = Number(summary.estimatedLandedCostTotalLkr ?? (totalSupplierCostLkr + totalEstimatedTaxLkr));
+  const actualLandedTotal = Number(summary.actualLandedCostTotalLkr ?? (totalSupplierCostLkr + (totalActualCustomsPaid > 0 ? totalActualCustomsPaid : totalEstimatedTaxLkr)));
+  const totalUnits = Number(summary.totalUnits ?? shipment.totalUnits ?? 0);
+  const landedCostPerUnit = totalUnits > 0 ? Math.round(estimatedLandedTotal / totalUnits) : 0;
 
   return (
     <div className="space-y-6">
-      
+
       {/* Top Customs & Landed Cost Header */}
       <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="font-display font-black text-lg text-white flex items-center gap-2">
               <ShieldAlert className="w-5 h-5 text-purple-400" />
-              <span>Customs, Taxes, Clearing & Landed Cost Accounting</span>
+              <span>Estimated Tax Allocation, Customs Clearing & Landed Cost</span>
             </h3>
             <p className="text-xs text-slate-400 font-mono mt-0.5">
-              Sri Lanka Customs entry tariffs, ocean freight, port clearing charges and landed cost allocation
+              Estimated per-unit tax budget tracked separately from China supplier payable and actual clearing vouchers
             </p>
           </div>
 
@@ -59,46 +53,63 @@ export function ChinaCustomsExpensesTab({ shipment, onOpenCustomsExpenseModal, o
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono">
           <div className="p-4 rounded-2xl bg-carbon-950 border border-carbon-800">
             <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-bold">
-              Customs & Clearing Budget
+              Imported Estimated Tax Budget
             </span>
-            <div className="text-lg font-black text-white mt-1">
-              {formatLKR(totalCustomsBudget)}
+            <div className="text-lg font-black text-amber-300 mt-1">
+              {formatLKR(totalEstimatedTaxLkr)}
             </div>
-            <span className="text-[10px] text-slate-400 block mt-0.5">Reference allocation in workbook</span>
+            <span className="text-[10px] text-slate-400 block mt-0.5">
+              {isItemOwnership
+                ? `Shared: ${formatLKR(summary.sharedEstimatedTaxLkr || 0)} • Excl: ${formatLKR(summary.globalExclusiveEstimatedTaxLkr || 0)}`
+                : 'Excluded from supplier payable'}
+            </span>
           </div>
 
           <div className="p-4 rounded-2xl bg-purple-950/40 border border-purple-800/40">
             <span className="text-[10px] text-purple-400 uppercase tracking-wider block font-bold">
-              Actual Landed Expenses
+              Recorded Actual Customs Paid
             </span>
             <div className="text-lg font-black text-purple-300 mt-1">
-              {formatLKR(totalActualPaid)}
+              {formatLKR(totalActualCustomsPaid)}
             </div>
             <span className="text-[10px] text-purple-400/80 block mt-0.5">
-              Duty, Port, Freight & Transport
+              {expenses.length} verified voucher entries
             </span>
           </div>
 
           <div className="p-4 rounded-2xl bg-carbon-950 border border-carbon-800">
             <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-bold">
-              Total Landed Cost (FOB + Charges)
+              Estimated Total Landed Cost
             </span>
             <div className="text-lg font-black text-emerald-400 mt-1">
-              {formatLKR(totalLandedCost)}
+              {formatLKR(estimatedLandedTotal)}
             </div>
-            <span className="text-[10px] text-slate-400 block mt-0.5">Full capitalized cost</span>
+            <span className="text-[10px] text-slate-400 block mt-0.5">
+              Supplier ({formatLKR(totalSupplierCostLkr)}) + Est. Tax
+            </span>
           </div>
 
           <div className="p-4 rounded-2xl bg-indigo-950/40 border border-indigo-800/40">
             <span className="text-[10px] text-indigo-400 uppercase tracking-wider block font-bold">
-              Avg Landed Cost / Machine Unit
+              Avg Est. Landed Cost / Unit
             </span>
             <div className="text-lg font-black text-indigo-300 mt-1">
               {formatLKR(landedCostPerUnit)}
             </div>
-            <span className="text-[10px] text-indigo-400/80 block mt-0.5">Across {shipment.totalUnits} Units</span>
+            <span className="text-[10px] text-indigo-400/80 block mt-0.5">
+              Across {totalUnits} Units (Live Actual: {formatLKR(actualLandedTotal)})
+            </span>
           </div>
         </div>
+
+        {isItemOwnership && (
+          <div className="p-3.5 rounded-2xl bg-carbon-950 border border-carbon-800 text-[11px] font-mono text-slate-300 flex items-start gap-2">
+            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              Per-unit tax column in workbook contributes <strong className="text-amber-300">{formatLKR(totalEstimatedTaxLkr)}</strong> to estimated landed cost (<strong className="text-indigo-300">{formatLKR(estimatedLandedTotal)}</strong>) while remaining strictly excluded from China supplier payable (<strong className="text-white">{formatLKR(totalSupplierCostLkr)}</strong>).
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Expenses Table */}
@@ -128,7 +139,7 @@ export function ChinaCustomsExpensesTab({ shipment, onOpenCustomsExpenseModal, o
               {expenses.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="py-8 text-center text-slate-500">
-                    No customs expense records yet for this shipment.
+                    No actual customs clearing expense vouchers recorded yet. Estimated tax allocation above comes from per-unit import estimates.
                   </td>
                 </tr>
               ) : (

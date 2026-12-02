@@ -239,6 +239,16 @@ router.delete('/global/clients/:id', requireAuth, async (req, res) => {
   }
 });
 
+// Non-confidential profit allocation metadata linked from China Shipment items (for Global Sales creation)
+router.get('/global/machine-ownership-rules', requireAuth, async (req, res) => {
+  try {
+    const rules = await store.getMachineOwnershipRules();
+    res.json(rules);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ================= GLOBAL PATH: SALES & AUDIT LEDGER =================
 router.get('/global/sales', requireAuth, async (req, res) => {
   try {
@@ -251,7 +261,27 @@ router.get('/global/sales', requireAuth, async (req, res) => {
 
 router.post('/global/sales', requireAuth, async (req, res) => {
   try {
-    const created = await store.addGlobalSale(req.body);
+    const saleBody = { ...req.body };
+    // Apply item-level ownership profit rule automatically for newly linked sales if not explicitly overridden
+    if (!saleBody.ownershipCategory && saleBody.machineId) {
+      const rules = await store.getMachineOwnershipRules();
+      const matchedRule = rules.find(
+        r => r.globalMachineId === saleBody.machineId || r.sourceSku === saleBody.machineId
+      );
+      if (matchedRule) {
+        saleBody.ownershipCategory = matchedRule.ownershipCategory;
+        saleBody.sourceShipmentId = matchedRule.sourceShipmentId;
+        saleBody.sourceShipmentItemId = matchedRule.sourceShipmentItemId;
+        saleBody.sourceSku = matchedRule.sourceSku;
+        if (!req.body.profitAllocation) {
+          saleBody.profitAllocation =
+            matchedRule.ownershipCategory === 'GLOBAL_EXCLUSIVE' ? 'GLOBAL_100' : 'CONSORTIUM_50_50';
+          saleBody.anujayaProfitShare = matchedRule.anujayaProfitShare;
+          saleBody.globalProfitShare = matchedRule.globalProfitShare;
+        }
+      }
+    }
+    const created = await store.addGlobalSale(saleBody);
     res.status(201).json(created);
   } catch (err) {
     res.status(400).json({ error: err.message });

@@ -1,19 +1,15 @@
 import React, { useState } from 'react';
-import { 
-  Send, 
-  DollarSign, 
-  PlusCircle, 
-  Calendar, 
-  FileText, 
-  CheckCircle2, 
+import {
+  Send,
+  PlusCircle,
+  FileText,
   AlertTriangle,
-  ArrowUpRight,
-  Calculator,
   Search,
   Pencil,
-  Trash2
+  Trash2,
+  Info
 } from 'lucide-react';
-import { formatLKR, formatUSD } from '../../../utils/formatters';
+import { formatLKR } from '../../../utils/formatters';
 
 export function ChinaSupplierPaymentsTab({ shipment, onOpenSupplierPaymentModal, onEditSupplierPayment, onDeleteSupplierPayment }) {
   if (!shipment) return null;
@@ -21,6 +17,7 @@ export function ChinaSupplierPaymentsTab({ shipment, onOpenSupplierPaymentModal,
   const [searchTerm, setSearchTerm] = useState('');
   const payments = shipment.supplierPayments || [];
   const summary = shipment.financialSummary || {};
+  const snapshot = summary.reportedSnapshot || shipment.reportedSettlementSnapshot || {};
 
   const filteredPayments = payments.filter(p => {
     return (
@@ -31,9 +28,17 @@ export function ChinaSupplierPaymentsTab({ shipment, onOpenSupplierPaymentModal,
     );
   });
 
+  const totalSupplierCostLkr = Number(summary.totalSupplierCostLkr ?? summary.totalBudgetLkr ?? 0);
+  const totalSettledToChinaLkr = Number(summary.totalSettledToChinaLkr ?? 0);
+  const remainingSupplierBalanceLkr = Number(summary.remainingSupplierBalanceLkr ?? summary.remainingTotalLiabilityLkr ?? 0);
+  const progressPct = Number(
+    summary.totalPaymentProgressPct ??
+    (totalSupplierCostLkr > 0 ? (totalSettledToChinaLkr / totalSupplierCostLkr) * 100 : 0)
+  );
+
   return (
     <div className="space-y-6">
-      
+
       {/* Top Outflow Performance Header */}
       <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -43,7 +48,7 @@ export function ChinaSupplierPaymentsTab({ shipment, onOpenSupplierPaymentModal,
               <span>China Outflow Log — Supplier Settlements</span>
             </h3>
             <p className="text-xs text-slate-400 font-mono mt-0.5">
-              Settlements executed to China supplier via overseas intermediaries and direct bank TT wires
+              Supplier settlement tracking reconciled to total China supplier cost (excluding separate estimated tax)
             </p>
           </div>
 
@@ -56,64 +61,82 @@ export function ChinaSupplierPaymentsTab({ shipment, onOpenSupplierPaymentModal,
           </button>
         </div>
 
-        {/* 4 Currency & Settlement Metric Cards */}
+        {/* 4 Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono">
           <div className="p-4 rounded-2xl bg-carbon-950 border border-carbon-800">
             <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-bold">
-              Total LKR Settled to China
+              Total Settled to China
             </span>
             <div className="text-lg font-black text-emerald-400 mt-1">
-              {formatLKR(summary.totalSettledToChinaLkr || 0)}
+              {formatLKR(totalSettledToChinaLkr)}
             </div>
             <span className="text-[10px] text-slate-400 block mt-0.5">
-              {((summary.totalSettledToChinaLkr / (summary.totalBudgetLkr || 1)) * 100).toFixed(1)}% of total liability
-            </span>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-amber-950/40 border border-amber-800/40">
-            <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-bold">
-              Total RMB Settled
-            </span>
-            <div className="text-lg font-black text-amber-300 mt-1">
-              {(summary.rmbSettledTotal || 0).toLocaleString()} RMB
-            </div>
-            <span className="text-[10px] text-amber-400/80 block mt-0.5">
-              Via Ashen (86K) & Friend 2 (195.8K)
-            </span>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-sky-950/40 border border-sky-800/40">
-            <span className="text-[10px] text-sky-400 uppercase tracking-wider block font-bold">
-              Total USD Wire Settled
-            </span>
-            <div className="text-lg font-black text-sky-300 mt-1">
-              ${(summary.usdSettledTotal || 0).toLocaleString()} USD
-            </div>
-            <span className="text-[10px] text-sky-400/80 block mt-0.5">
-              Direct Commercial Bank TT
+              {progressPct.toFixed(2)}% of {formatLKR(totalSupplierCostLkr)} supplier cost
             </span>
           </div>
 
           <div className="p-4 rounded-2xl bg-rose-950/40 border border-rose-800/40">
             <span className="text-[10px] text-rose-400 uppercase tracking-wider block font-bold">
-              Remaining Supplier FOB (USD)
+              Remaining Supplier Balance
             </span>
             <div className="text-lg font-black text-rose-300 mt-1">
-              ${(summary.remainingSupplierFobUsd || 0).toLocaleString()} USD
+              {formatLKR(remainingSupplierBalanceLkr)}
             </div>
             <span className="text-[10px] text-rose-400/80 block mt-0.5">
-              Original Supplier FOB Due
+              ~${(summary.remainingSupplierFobUsd || 0).toLocaleString()} USD Equiv
+            </span>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-amber-950/40 border border-amber-800/40">
+            <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-bold">
+              Verified RMB Settled (New)
+            </span>
+            <div className="text-lg font-black text-amber-300 mt-1">
+              {(summary.rmbSettledTotal || 0).toLocaleString()} RMB
+            </div>
+            <span className="text-[10px] text-amber-400/80 block mt-0.5">
+              Recorded via itemized remittance log
+            </span>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-sky-950/40 border border-sky-800/40">
+            <span className="text-[10px] text-sky-400 uppercase tracking-wider block font-bold">
+              Verified USD Wire (New)
+            </span>
+            <div className="text-lg font-black text-sky-300 mt-1">
+              ${(summary.usdSettledTotal || 0).toLocaleString()} USD
+            </div>
+            <span className="text-[10px] text-sky-400/80 block mt-0.5">
+              {formatLKR(summary.verifiedNewSupplierPaymentsLkr ?? 0)} post-import LKR
             </span>
           </div>
         </div>
       </div>
+
+      {/* Reported Historical Settlement Snapshot Banner */}
+      {Number(snapshot.totalReportedPaidLkr || 0) > 0 && (
+        <div className="p-5 rounded-3xl bg-amber-950/20 border border-amber-800/50 space-y-2 font-mono text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-amber-300 flex items-center gap-2">
+              <Info className="w-4 h-4" />
+              <span>{snapshot.asOfLabel || 'Reported Historical Settlement — Excel Meeting Summary'}</span>
+            </span>
+            <span className="text-[10px] px-2 py-0.5 rounded bg-amber-950 border border-amber-800 text-amber-300">
+              Historical Aggregate: {formatLKR(snapshot.totalReportedPaidLkr)}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-300">
+            Historical reported payments of <strong className="text-white">{formatLKR(snapshot.totalReportedPaidLkr)}</strong> (Global {formatLKR(snapshot.globalReportedPaidLkr)} + Anujaya {formatLKR(snapshot.anujayaReportedPaidLkr)}) reduce the supplier balance to <strong className="text-rose-300">{formatLKR(snapshot.reportedRemainingBalanceLkr)}</strong> without fabricating undated wire slips. New payments recorded below are added on top of this baseline.
+          </p>
+        </div>
+      )}
 
       {/* Outflows Table */}
       <div className="p-6 rounded-3xl bg-carbon-900/90 border border-carbon-800 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h4 className="font-display font-black text-sm text-white flex items-center gap-2">
             <FileText className="w-4 h-4 text-emerald-400" />
-            <span>China Outward Payment Transactions Log</span>
+            <span>Verified Post-Import Supplier Payment Transactions</span>
           </h4>
 
           <div className="relative">
@@ -150,7 +173,7 @@ export function ChinaSupplierPaymentsTab({ shipment, onOpenSupplierPaymentModal,
               {filteredPayments.length === 0 ? (
                 <tr>
                   <td colSpan={12} className="py-8 text-center text-slate-500">
-                    No supplier payment records found.
+                    No post-import itemized supplier remittances recorded yet. Historical aggregate settled amount is tracked cleanly in the snapshot above.
                   </td>
                 </tr>
               ) : (
@@ -220,11 +243,10 @@ export function ChinaSupplierPaymentsTab({ shipment, onOpenSupplierPaymentModal,
           </table>
         </div>
 
-        {/* Table Footer Totals */}
         <div className="p-3 bg-carbon-950 border border-carbon-800 rounded-2xl flex items-center justify-between text-xs font-mono">
-          <span className="text-slate-400">Total Recorded Outflow Transactions: {filteredPayments.length}</span>
+          <span className="text-slate-400">New Post-Import Remittances: {filteredPayments.length}</span>
           <span className="text-slate-300 font-bold">
-            Total Settled: <strong className="text-emerald-400 text-sm">{formatLKR(summary.totalSettledToChinaLkr)} LKR</strong>
+            Combined Supplier Paid: <strong className="text-emerald-400 text-sm">{formatLKR(totalSettledToChinaLkr)} LKR</strong>
           </span>
         </div>
       </div>

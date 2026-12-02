@@ -151,101 +151,184 @@ function getHistoricalChinaShipmentSeed() {
   };
 }
 
-// Financial reconciliation calculator for any ChinaShipment object
-function calculateShipmentFinancialSummary(shipment) {
-  if (!shipment) return null;
+function round2(value) {
+  return Math.round(((Number(value) || 0) + Number.EPSILON) * 100) / 100;
+}
 
-  const fobUsd = Number(shipment.fobUsd) || 0;
+function roundPct(ratio) {
+  return Math.round((((Number(ratio) || 0) * 100) + Number.EPSILON) * 100) / 100;
+}
+
+function isAnujayaPartnerName(name = '', partnerKey = '') {
+  if (String(partnerKey || '').toUpperCase() === 'ANUJAYA') return true;
+  const lower = String(name || '').toLowerCase();
+  return lower.includes('anujaya') || lower.includes('our company');
+}
+
+function calculateItemOwnershipSummary(shipment) {
   const budgetUsdRate = Number(shipment.budgetUsdRate) || 330;
-  const budgetCustomsLkr = Number(shipment.budgetCustomsLkr) || 0;
-  const totalBudgetLkr = Math.round(((fobUsd * budgetUsdRate) + budgetCustomsLkr) * 100) / 100;
+  const items = shipment.items || [];
 
-  // 1. Inward Receipts from Partners
-  const confirmedPartnerReceipts = (shipment.partnerReceipts || []).filter(r => r.status === 'Confirmed');
-  const totalReceivedFromGlobal = confirmedPartnerReceipts.reduce((sum, r) => sum + (Number(r.amountLkr) || 0), 0);
+  let totalSkuCount = items.length;
+  let totalUnits = 0;
+  let sharedSkuCount = 0;
+  let sharedUnits = 0;
+  let sharedSupplierCostLkr = 0;
+  let sharedEstimatedTaxLkr = 0;
 
-  // 2. Confirmed Supplier Settlements to China
-  const confirmedPayments = (shipment.supplierPayments || []).filter(p => p.status === 'Confirmed');
-  const totalSettledToChinaLkr = confirmedPayments.reduce((sum, p) => sum + (Number(p.settledLkr) || 0), 0);
+  let globalExclusiveSkuCount = 0;
+  let globalExclusiveUnits = 0;
+  let globalExclusiveSupplierCostLkr = 0;
+  let globalExclusiveEstimatedTaxLkr = 0;
 
-  // Foreign currencies breakdown
-  const rmbSettledTotal = confirmedPayments
-    .filter(p => (p.currency || '').toUpperCase() === 'RMB')
-    .reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0);
-  const usdSettledTotal = confirmedPayments
-    .filter(p => (p.currency || '').toUpperCase() === 'USD')
-    .reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0);
+  let totalListedFobUsd = 0;
+  let calculatedFobLkr = 0;
+  let sourceCostAdjustmentLkr = 0;
+  let anujayaPayableShareLkr = 0;
+  let globalPayableShareLkr = 0;
 
-  // 3. Our Net Cash Contributed (Cash advanced + customs paid directly by Our Company, or net of inflows)
-  // Total cash given to intermediaries by us
-  const totalIntermediaryCashGiven = (shipment.intermediaryAdvances || []).reduce((sum, a) => sum + (Number(a.amountLkr) || 0), 0);
-  const totalCustomsPaidByUs = (shipment.customsExpenses || [])
-    .filter(c => c.status === 'Paid' && (c.paidBy === 'Our Company' || !c.paidBy))
-    .reduce((sum, c) => sum + (Number(c.actualLkr || c.estimatedLkr) || 0), 0);
+  for (const item of items) {
+    const qty = Number(item.qtyOrdered) || 0;
+    const unitFobUsd = Number(item.unitFobUsd) || 0;
+    const itemFobUsd = round2(unitFobUsd * qty);
+    const calcBaseLineLkr = round2(unitFobUsd * budgetUsdRate * qty);
+    const lkrBaseUnitCost = item.lkrBaseUnitCost !== undefined && item.lkrBaseUnitCost !== null && item.lkrBaseUnitCost > 0
+      ? Number(item.lkrBaseUnitCost)
+      : round2(unitFobUsd * budgetUsdRate);
 
-  // Our total direct cash outlays
-  const ourTotalDirectCashOutlay = totalIntermediaryCashGiven + totalCustomsPaidByUs;
+    const supplierCostLineLkr = item.totalSupplierCostLkr !== undefined && item.totalSupplierCostLkr !== null && item.totalSupplierCostLkr > 0
+      ? round2(item.totalSupplierCostLkr)
+      : round2(lkrBaseUnitCost * qty);
 
-  // Our Net Cash Contributed towards China Liability
-  // = Total Settled to China - Total Received from Global
-  const ourNetCashContributedLkr = Math.max(0, totalSettledToChinaLkr - totalReceivedFromGlobal);
+    const lineOverrideLkr = item.sourceCostOverrideLkr !== undefined && item.sourceCostOverrideLkr !== null
+      ? round2(item.sourceCostOverrideLkr)
+      : round2(supplierCostLineLkr - calcBaseLineLkr);
 
-  // Remaining Due on Total Import Liability
-  const remainingTotalLiabilityLkr = Math.round(Math.max(0, totalBudgetLkr - totalSettledToChinaLkr) * 100) / 100;
+    const taxPerUnitLkr = Number(item.taxPerUnitLkr) || 0;
+    const lineTaxLkr = item.totalEstimatedTaxLkr !== undefined && item.totalEstimatedTaxLkr !== null && (item.totalEstimatedTaxLkr > 0 || taxPerUnitLkr === 0)
+      ? round2(item.totalEstimatedTaxLkr)
+      : round2(taxPerUnitLkr * qty);
 
-  // Supplier Payable in Original Currency (FOB USD remaining)
-  // Approximate USD paid using applied rates
-  const supplierPaidEquivalentUsd = confirmedPayments.reduce((sum, p) => {
-    if ((p.currency || '').toUpperCase() === 'USD') return sum + (Number(p.foreignAmount) || 0);
-    // Convert LKR settled back using budget FX rate
-    return sum + ((Number(p.settledLkr) || 0) / budgetUsdRate);
-  }, 0);
-  const remainingSupplierFobUsd = Math.max(0, Math.round((fobUsd - supplierPaidEquivalentUsd) * 100) / 100);
+    const isExclusive = item.ownershipCategory === 'GLOBAL_EXCLUSIVE';
+    const anujayaRatio = isExclusive ? 0 : (item.anujayaCostShare !== undefined && item.anujayaCostShare !== null ? Number(item.anujayaCostShare) : 0.5);
+    const globalRatio = isExclusive ? 1 : (item.globalCostShare !== undefined && item.globalCostShare !== null ? Number(item.globalCostShare) : 0.5);
 
-  // 4. Partner 50/50 Breakdown
-  const partnersSummary = (shipment.partners || []).map(p => {
-    const ratio = Number(p.agreedRatio) || 0.50;
-    const targetLkr = Math.round(totalBudgetLkr * ratio * 100) / 100;
-    // Determine actual paid
-    let actualPaidLkr = 0;
-    if (p.name.includes("Global")) {
-      actualPaidLkr = totalReceivedFromGlobal;
+    totalUnits += qty;
+    totalListedFobUsd = round2(totalListedFobUsd + itemFobUsd);
+    calculatedFobLkr = round2(calculatedFobLkr + calcBaseLineLkr);
+    sourceCostAdjustmentLkr = round2(sourceCostAdjustmentLkr + lineOverrideLkr);
+
+    anujayaPayableShareLkr = round2(anujayaPayableShareLkr + (supplierCostLineLkr * anujayaRatio));
+    globalPayableShareLkr = round2(globalPayableShareLkr + (supplierCostLineLkr * globalRatio));
+
+    if (isExclusive) {
+      globalExclusiveSkuCount += 1;
+      globalExclusiveUnits += qty;
+      globalExclusiveSupplierCostLkr = round2(globalExclusiveSupplierCostLkr + supplierCostLineLkr);
+      globalExclusiveEstimatedTaxLkr = round2(globalExclusiveEstimatedTaxLkr + lineTaxLkr);
     } else {
-      actualPaidLkr = ourNetCashContributedLkr;
+      sharedSkuCount += 1;
+      sharedUnits += qty;
+      sharedSupplierCostLkr = round2(sharedSupplierCostLkr + supplierCostLineLkr);
+      sharedEstimatedTaxLkr = round2(sharedEstimatedTaxLkr + lineTaxLkr);
     }
-    const remainingLkr = Math.round(Math.max(0, targetLkr - actualPaidLkr) * 100) / 100;
-    const progressPct = targetLkr > 0 ? Math.min(1, actualPaidLkr / targetLkr) : 0;
-    const isFullySettled = remainingLkr <= 0;
+  }
 
-    return {
-      partnerId: p.partnerId,
-      name: p.name,
-      role: p.role,
-      agreedRatio: ratio,
-      targetLiabilityLkr: targetLkr,
-      actualPaidLkr: actualPaidLkr,
-      remainingDueLkr: remainingLkr,
-      progressPct: progressPct,
-      isFullySettled: isFullySettled,
-      statusLabel: isFullySettled 
-        ? "✓ Fully Settled" 
-        : `Pending: ${remainingLkr.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} LKR`
-    };
-  });
+  const sharedEstimatedLandedCostLkr = round2(sharedSupplierCostLkr + sharedEstimatedTaxLkr);
+  const globalExclusiveEstimatedLandedCostLkr = round2(globalExclusiveSupplierCostLkr + globalExclusiveEstimatedTaxLkr);
+  const totalSupplierCostLkr = round2(sharedSupplierCostLkr + globalExclusiveSupplierCostLkr);
+  const estimatedTaxTotalLkr = round2(sharedEstimatedTaxLkr + globalExclusiveEstimatedTaxLkr);
+  const estimatedLandedCostTotalLkr = round2(totalSupplierCostLkr + estimatedTaxTotalLkr);
 
-  // 5. Intermediaries Reconciliation
+  // Historical Reported Snapshot (kept strictly separate from verified new ledger entries)
+  const snapshot = shipment.reportedSettlementSnapshot || {};
+  const reportedAnujayaPaidLkr = round2(snapshot.anujayaReportedPaidLkr || 0);
+  const reportedGlobalPaidLkr = round2(snapshot.globalReportedPaidLkr || 0);
+  const reportedTotalPaidLkr = round2(reportedAnujayaPaidLkr + reportedGlobalPaidLkr);
+
+  // Verified Post-Import Transactions (no double counting against snapshot)
+  const confirmedPartnerReceipts = (shipment.partnerReceipts || []).filter(r => r.status === 'Confirmed');
+  const verifiedNewAnujayaReceiptsLkr = round2(
+    confirmedPartnerReceipts
+      .filter(r => isAnujayaPartnerName(r.partnerName, r.partnerKey))
+      .reduce((sum, r) => sum + (Number(r.amountLkr) || 0), 0)
+  );
+  const verifiedNewGlobalReceiptsLkr = round2(
+    confirmedPartnerReceipts
+      .filter(r => !isAnujayaPartnerName(r.partnerName, r.partnerKey))
+      .reduce((sum, r) => sum + (Number(r.amountLkr) || 0), 0)
+  );
+  const verifiedNewPartnerReceiptsTotalLkr = round2(verifiedNewAnujayaReceiptsLkr + verifiedNewGlobalReceiptsLkr);
+
+  const confirmedPayments = (shipment.supplierPayments || []).filter(p => p.status === 'Confirmed');
+  const verifiedNewSupplierPaymentsLkr = round2(
+    confirmedPayments.reduce((sum, p) => sum + (Number(p.settledLkr) || 0), 0)
+  );
+
+  // Partner Paid & Remaining Due
+  const anujayaPaidSoFarLkr = round2(reportedAnujayaPaidLkr + verifiedNewAnujayaReceiptsLkr);
+  const anujayaRemainingDueLkr = round2(Math.max(0, anujayaPayableShareLkr - anujayaPaidSoFarLkr));
+  const anujayaOverpaymentLkr = round2(Math.max(0, anujayaPaidSoFarLkr - anujayaPayableShareLkr));
+  const anujayaProgressPct = anujayaPayableShareLkr > 0 ? roundPct(anujayaPaidSoFarLkr / anujayaPayableShareLkr) : 0;
+
+  const globalPaidSoFarLkr = round2(reportedGlobalPaidLkr + verifiedNewGlobalReceiptsLkr);
+  const globalRemainingDueLkr = round2(Math.max(0, globalPayableShareLkr - globalPaidSoFarLkr));
+  const globalOverpaymentLkr = round2(Math.max(0, globalPaidSoFarLkr - globalPayableShareLkr));
+  const globalProgressPct = globalPayableShareLkr > 0 ? roundPct(globalPaidSoFarLkr / globalPayableShareLkr) : 0;
+
+  // Global Appearance Priority Allocation (1. Exclusive first, 2. Shared 50% second, excess tracked as overpayment)
+  const globalExclusivePayableLkr = globalExclusiveSupplierCostLkr;
+  const globalExclusivePaidLkr = round2(Math.min(globalPaidSoFarLkr, globalExclusivePayableLkr));
+  const globalExclusiveRemainingLkr = round2(globalExclusivePayableLkr - globalExclusivePaidLkr);
+
+  const globalSharedPayableLkr = round2(globalPayableShareLkr - globalExclusivePayableLkr);
+  const globalSharedPaidLkr = round2(
+    Math.min(Math.max(0, globalPaidSoFarLkr - globalExclusivePayableLkr), globalSharedPayableLkr)
+  );
+  const globalSharedRemainingLkr = round2(globalSharedPayableLkr - globalSharedPaidLkr);
+
+  // Combined Supplier Account Reconciliation
+  // Reported historical payments (46,500,749.50) + newly recorded verified supplier wires
+  const totalSettledToChinaLkr = round2(reportedTotalPaidLkr + verifiedNewSupplierPaymentsLkr);
+  const totalPartnerFundingReceivedLkr = round2(reportedTotalPaidLkr + verifiedNewPartnerReceiptsTotalLkr);
+  const remainingSupplierBalanceLkr = round2(Math.max(0, totalSupplierCostLkr - totalSettledToChinaLkr));
+  const supplierOverpaymentLkr = round2(Math.max(0, totalSettledToChinaLkr - totalSupplierCostLkr));
+  const totalPaymentProgressPct = totalSupplierCostLkr > 0 ? roundPct(totalSettledToChinaLkr / totalSupplierCostLkr) : 0;
+
+  // Foreign currency verified settlements
+  const rmbSettledTotal = round2(
+    confirmedPayments
+      .filter(p => (p.currency || '').toUpperCase() === 'RMB')
+      .reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0)
+  );
+  const usdSettledTotal = round2(
+    confirmedPayments
+      .filter(p => (p.currency || '').toUpperCase() === 'USD')
+      .reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0)
+  );
+
+  // Intermediaries reconciliation (only verified ledger advances & payments)
+  const totalIntermediaryCashGiven = round2(
+    (shipment.intermediaryAdvances || []).reduce((sum, a) => sum + (Number(a.amountLkr) || 0), 0)
+  );
+  const totalCustomsPaidByUs = round2(
+    (shipment.customsExpenses || [])
+      .filter(c => c.status === 'Paid' && (c.paidBy === 'Our Company' || !c.paidBy))
+      .reduce((sum, c) => sum + (Number(c.actualLkr || c.estimatedLkr) || 0), 0)
+  );
+  const ourTotalDirectCashOutlay = round2(totalIntermediaryCashGiven + totalCustomsPaidByUs);
+
   const intermediariesSummary = (shipment.intermediaries || []).map(inter => {
-    const advances = (shipment.intermediaryAdvances || []).filter(a => a.intermediaryId === inter.id || a.intermediaryName.toLowerCase().includes(inter.name.toLowerCase()));
-    const totalCashGivenLkr = advances.reduce((sum, a) => sum + (Number(a.amountLkr) || 0), 0);
-
-    const payments = confirmedPayments.filter(p => p.intermediaryId === inter.id || (p.intermediaryName && p.intermediaryName.toLowerCase().includes(inter.name.toLowerCase())));
-    const totalSettledLkr = payments.reduce((sum, p) => sum + (Number(p.settledLkr) || 0), 0);
-    const foreignAmountSettled = payments.reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0);
-
-    // Rule: Net Balance = Total Cash Advanced - Total Confirmed Supplier Settlement LKR
-    // Negative = We owe intermediary
-    // Positive = Intermediary holds surplus on our behalf
-    const netBalanceLkr = Math.round((totalCashGivenLkr - totalSettledLkr) * 100) / 100;
+    const advances = (shipment.intermediaryAdvances || []).filter(
+      a => a.intermediaryId === inter.id || (a.intermediaryName && a.intermediaryName.toLowerCase().includes(inter.name.toLowerCase()))
+    );
+    const totalCashGivenLkr = round2(advances.reduce((sum, a) => sum + (Number(a.amountLkr) || 0), 0));
+    const payments = confirmedPayments.filter(
+      p => p.intermediaryId === inter.id || (p.intermediaryName && p.intermediaryName.toLowerCase().includes(inter.name.toLowerCase()))
+    );
+    const totalSettledLkr = round2(payments.reduce((sum, p) => sum + (Number(p.settledLkr) || 0), 0));
+    const foreignAmountSettled = round2(payments.reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0));
+    const netBalanceLkr = round2(totalCashGivenLkr - totalSettledLkr);
 
     let status = "Balanced";
     let actionInstruction = "Account is balanced and reconciled.";
@@ -262,26 +345,275 @@ function calculateShipmentFinancialSummary(shipment) {
       name: inter.name,
       country: inter.country,
       operatingCurrency: inter.operatingCurrency,
-      totalCashGivenLkr: totalCashGivenLkr,
-      foreignAmountSettled: foreignAmountSettled,
-      totalSettledLkr: totalSettledLkr,
-      netBalanceLkr: netBalanceLkr,
-      status: status,
-      actionInstruction: actionInstruction,
+      totalCashGivenLkr,
+      foreignAmountSettled,
+      totalSettledLkr,
+      netBalanceLkr,
+      status,
+      actionInstruction,
       advancesCount: advances.length,
       settlementsCount: payments.length
     };
   });
 
-  // Total amount owed to intermediaries combined
-  const totalOwedToIntermediariesLkr = intermediariesSummary.reduce((sum, i) => {
-    return sum + (i.netBalanceLkr < 0 ? Math.abs(i.netBalanceLkr) : 0);
+  const totalOwedToIntermediariesLkr = round2(
+    intermediariesSummary.reduce((sum, i) => sum + (i.netBalanceLkr < 0 ? Math.abs(i.netBalanceLkr) : 0), 0)
+  );
+
+  // Partners summary aligned to UI & report tables
+  const partnersSummary = (shipment.partners || []).map(p => {
+    const isAnujaya = isAnujayaPartnerName(p.name, p.partnerKey);
+    const targetLkr = isAnujaya ? anujayaPayableShareLkr : globalPayableShareLkr;
+    const paidLkr = isAnujaya ? anujayaPaidSoFarLkr : globalPaidSoFarLkr;
+    const reportedBaseLkr = isAnujaya ? reportedAnujayaPaidLkr : reportedGlobalPaidLkr;
+    const verifiedNewLkr = isAnujaya ? verifiedNewAnujayaReceiptsLkr : verifiedNewGlobalReceiptsLkr;
+    const remainingLkr = isAnujaya ? anujayaRemainingDueLkr : globalRemainingDueLkr;
+    const overpaymentLkr = isAnujaya ? anujayaOverpaymentLkr : globalOverpaymentLkr;
+    const pct = isAnujaya ? anujayaProgressPct : globalProgressPct;
+    const isFullySettled = remainingLkr <= 0;
+    const effectiveRatio = totalSupplierCostLkr > 0 ? Math.round((targetLkr / totalSupplierCostLkr) * 10000) / 10000 : (Number(p.agreedRatio) || 0.5);
+
+    return {
+      partnerId: p.partnerId,
+      partnerKey: isAnujaya ? 'ANUJAYA' : 'GLOBAL',
+      name: p.name,
+      role: p.role,
+      agreedRatio: effectiveRatio,
+      targetLiabilityLkr: targetLkr,
+      reportedPaidBaseLkr: reportedBaseLkr,
+      verifiedNewPaidLkr: verifiedNewLkr,
+      actualPaidLkr: paidLkr,
+      remainingDueLkr: remainingLkr,
+      overpaymentLkr,
+      progressPct: Math.min(1, paidLkr > 0 && targetLkr > 0 ? paidLkr / targetLkr : 0),
+      progressPercentValue: pct,
+      isFullySettled,
+      statusLabel: isFullySettled
+        ? (overpaymentLkr > 0 ? `Overpaid by ${overpaymentLkr.toLocaleString('en-US', { minimumFractionDigits: 2 })}` : "✓ Settled")
+        : `Remaining: ${remainingLkr.toLocaleString('en-US', { minimumFractionDigits: 2 })} LKR`
+    };
+  });
+
+  // Customs Expenses vs Estimated Tax Separation
+  const totalCustomsEstimated = round2(
+    (shipment.customsExpenses || []).reduce((sum, c) => sum + (Number(c.estimatedLkr) || 0), 0)
+  );
+  const totalCustomsActual = round2(
+    (shipment.customsExpenses || []).reduce((sum, c) => sum + (Number(c.actualLkr || c.estimatedLkr) || 0), 0)
+  );
+  const actualLandedCostTotalLkr = round2(
+    totalSupplierCostLkr + (totalCustomsActual > 0 ? totalCustomsActual : estimatedTaxTotalLkr)
+  );
+  const landedCostPerUnitAvgLkr = totalUnits > 0 ? Math.round(estimatedLandedCostTotalLkr / totalUnits) : 0;
+
+  // Inventory Stock Intake Progress
+  const totalItemsOrdered = totalUnits;
+  const totalItemsReceived = items.reduce((sum, i) => sum + (Number(i.qtyReceived) || 0), 0);
+  const isInventoryFullySynced = totalItemsReceived >= totalItemsOrdered && totalItemsOrdered > 0;
+
+  const remainingSupplierFobUsd = round2(Math.max(0, remainingSupplierBalanceLkr / budgetUsdRate));
+
+  return {
+    settlementMode: 'item_ownership',
+    totalSkuCount,
+    totalUnits,
+    sharedSkuCount,
+    sharedUnits,
+    sharedSupplierCostLkr,
+    sharedEstimatedTaxLkr,
+    sharedEstimatedLandedCostLkr,
+    globalExclusiveSkuCount,
+    globalExclusiveUnits,
+    globalExclusiveSupplierCostLkr,
+    globalExclusiveEstimatedTaxLkr,
+    globalExclusiveEstimatedLandedCostLkr,
+    fobUsd: totalListedFobUsd,
+    totalListedFobUsd,
+    budgetUsdRate,
+    calculatedFobLkr,
+    sourceCostAdjustmentLkr,
+    totalSupplierCostLkr,
+    estimatedTaxTotalLkr,
+    estimatedLandedCostTotalLkr,
+    budgetCustomsLkr: estimatedTaxTotalLkr,
+    totalBudgetLkr: estimatedLandedCostTotalLkr,
+    anujayaPayableShareLkr,
+    anujayaPaidSoFarLkr,
+    anujayaRemainingDueLkr,
+    anujayaOverpaymentLkr,
+    anujayaProgressPct,
+    globalPayableShareLkr,
+    globalPaidSoFarLkr,
+    globalRemainingDueLkr,
+    globalOverpaymentLkr,
+    globalProgressPct,
+    globalPriorityAllocation: {
+      exclusivePayableLkr: globalExclusivePayableLkr,
+      exclusivePaidLkr: globalExclusivePaidLkr,
+      exclusiveRemainingLkr: globalExclusiveRemainingLkr,
+      sharedPayableLkr: globalSharedPayableLkr,
+      sharedPaidLkr: globalSharedPaidLkr,
+      sharedRemainingLkr: globalSharedRemainingLkr,
+      totalPayableLkr: globalPayableShareLkr,
+      totalPaidLkr: globalPaidSoFarLkr,
+      totalRemainingLkr: globalRemainingDueLkr,
+      overpaymentLkr: globalOverpaymentLkr
+    },
+    reportedSnapshot: {
+      asOfLabel: snapshot.asOfLabel || 'Reported Historical Settlement — Excel Meeting Summary',
+      sourceWorksheet: snapshot.sourceWorksheet || 'China Payment & Settlement',
+      anujayaReportedPaidLkr: reportedAnujayaPaidLkr,
+      anujayaReportedStatus: snapshot.anujayaReportedStatus || '',
+      globalReportedPaidLkr: reportedGlobalPaidLkr,
+      globalReportedStatus: snapshot.globalReportedStatus || '',
+      totalReportedPaidLkr: reportedTotalPaidLkr,
+      reportedRemainingBalanceLkr: round2(snapshot.reportedRemainingBalanceLkr || Math.max(0, totalSupplierCostLkr - reportedTotalPaidLkr))
+    },
+    verifiedNewAnujayaReceiptsLkr,
+    verifiedNewGlobalReceiptsLkr,
+    verifiedNewPartnerReceiptsTotalLkr,
+    verifiedNewSupplierPaymentsLkr,
+    totalReceivedFromGlobal: globalPaidSoFarLkr,
+    totalPartnerFundingReceivedLkr,
+    totalSettledToChinaLkr,
+    remainingSupplierBalanceLkr,
+    supplierOverpaymentLkr,
+    totalPaymentProgressPct,
+    remainingTotalLiabilityLkr: remainingSupplierBalanceLkr,
+    remainingSupplierFobUsd,
+    rmbSettledTotal,
+    usdSettledTotal,
+    ourNetCashContributedLkr: anujayaPaidSoFarLkr,
+    ourTotalDirectCashOutlay,
+    partnersSummary,
+    intermediariesSummary,
+    totalOwedToIntermediariesLkr,
+    totalCustomsEstimated,
+    totalCustomsActual,
+    actualLandedCostTotalLkr,
+    landedCostPerUnitAvgLkr,
+    totalItemsOrdered,
+    totalItemsReceived,
+    isInventoryFullySynced,
+    reviewFlagsCount: (shipment.historicalReviewFlags || []).filter(f => f.status === 'Open').length
+  };
+}
+
+// Financial reconciliation calculator for any ChinaShipment object
+function calculateShipmentFinancialSummary(shipment) {
+  if (!shipment) return null;
+
+  if (shipment.settlementMode === 'item_ownership') {
+    return calculateItemOwnershipSummary(shipment);
+  }
+
+  const fobUsd = Number(shipment.fobUsd) || 0;
+  const budgetUsdRate = Number(shipment.budgetUsdRate) || 330;
+  const budgetCustomsLkr = Number(shipment.budgetCustomsLkr) || 0;
+  const totalBudgetLkr = round2((fobUsd * budgetUsdRate) + budgetCustomsLkr);
+
+  // 1. Inward Receipts from Partners
+  const confirmedPartnerReceipts = (shipment.partnerReceipts || []).filter(r => r.status === 'Confirmed');
+  const totalReceivedFromGlobal = round2(confirmedPartnerReceipts.reduce((sum, r) => sum + (Number(r.amountLkr) || 0), 0));
+
+  // 2. Confirmed Supplier Settlements to China
+  const confirmedPayments = (shipment.supplierPayments || []).filter(p => p.status === 'Confirmed');
+  const totalSettledToChinaLkr = round2(confirmedPayments.reduce((sum, p) => sum + (Number(p.settledLkr) || 0), 0));
+
+  // Foreign currencies breakdown
+  const rmbSettledTotal = round2(confirmedPayments
+    .filter(p => (p.currency || '').toUpperCase() === 'RMB')
+    .reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0));
+  const usdSettledTotal = round2(confirmedPayments
+    .filter(p => (p.currency || '').toUpperCase() === 'USD')
+    .reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0));
+
+  // 3. Our Net Cash Contributed
+  const totalIntermediaryCashGiven = round2((shipment.intermediaryAdvances || []).reduce((sum, a) => sum + (Number(a.amountLkr) || 0), 0));
+  const totalCustomsPaidByUs = round2((shipment.customsExpenses || [])
+    .filter(c => c.status === 'Paid' && (c.paidBy === 'Our Company' || !c.paidBy))
+    .reduce((sum, c) => sum + (Number(c.actualLkr || c.estimatedLkr) || 0), 0));
+
+  const ourTotalDirectCashOutlay = round2(totalIntermediaryCashGiven + totalCustomsPaidByUs);
+  const ourNetCashContributedLkr = round2(Math.max(0, totalSettledToChinaLkr - totalReceivedFromGlobal));
+  const remainingTotalLiabilityLkr = round2(Math.max(0, totalBudgetLkr - totalSettledToChinaLkr));
+
+  const supplierPaidEquivalentUsd = confirmedPayments.reduce((sum, p) => {
+    if ((p.currency || '').toUpperCase() === 'USD') return sum + (Number(p.foreignAmount) || 0);
+    return sum + ((Number(p.settledLkr) || 0) / budgetUsdRate);
   }, 0);
+  const remainingSupplierFobUsd = Math.max(0, round2(fobUsd - supplierPaidEquivalentUsd));
+
+  // 4. Partner 50/50 Breakdown
+  const partnersSummary = (shipment.partners || []).map(p => {
+    const ratio = Number(p.agreedRatio) || 0.50;
+    const targetLkr = round2(totalBudgetLkr * ratio);
+    const actualPaidLkr = p.name.includes("Global") ? totalReceivedFromGlobal : ourNetCashContributedLkr;
+    const remainingLkr = round2(Math.max(0, targetLkr - actualPaidLkr));
+    const progressPct = targetLkr > 0 ? Math.min(1, actualPaidLkr / targetLkr) : 0;
+    const isFullySettled = remainingLkr <= 0;
+
+    return {
+      partnerId: p.partnerId,
+      name: p.name,
+      role: p.role,
+      agreedRatio: ratio,
+      targetLiabilityLkr: targetLkr,
+      actualPaidLkr,
+      remainingDueLkr: remainingLkr,
+      progressPct,
+      progressPercentValue: roundPct(progressPct),
+      isFullySettled,
+      statusLabel: isFullySettled
+        ? "✓ Fully Settled"
+        : `Pending: ${remainingLkr.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} LKR`
+    };
+  });
+
+  // 5. Intermediaries Reconciliation
+  const intermediariesSummary = (shipment.intermediaries || []).map(inter => {
+    const advances = (shipment.intermediaryAdvances || []).filter(a => a.intermediaryId === inter.id || (a.intermediaryName && a.intermediaryName.toLowerCase().includes(inter.name.toLowerCase())));
+    const totalCashGivenLkr = round2(advances.reduce((sum, a) => sum + (Number(a.amountLkr) || 0), 0));
+
+    const payments = confirmedPayments.filter(p => p.intermediaryId === inter.id || (p.intermediaryName && p.intermediaryName.toLowerCase().includes(inter.name.toLowerCase())));
+    const totalSettledLkr = round2(payments.reduce((sum, p) => sum + (Number(p.settledLkr) || 0), 0));
+    const foreignAmountSettled = round2(payments.reduce((sum, p) => sum + (Number(p.foreignAmount) || 0), 0));
+    const netBalanceLkr = round2(totalCashGivenLkr - totalSettledLkr);
+
+    let status = "Balanced";
+    let actionInstruction = "Account is balanced and reconciled.";
+    if (netBalanceLkr < -0.01) {
+      status = "We Owe Intermediary";
+      actionInstruction = `Company must pay outstanding balance of LKR ${Math.abs(netBalanceLkr).toLocaleString('en-US', { minimumFractionDigits: 2 })} to ${inter.name}`;
+    } else if (netBalanceLkr > 0.01) {
+      status = "Intermediary Holds Surplus";
+      actionInstruction = `Surplus of LKR ${netBalanceLkr.toLocaleString('en-US', { minimumFractionDigits: 2 })} held by ${inter.name} for upcoming tranches`;
+    }
+
+    return {
+      id: inter.id,
+      name: inter.name,
+      country: inter.country,
+      operatingCurrency: inter.operatingCurrency,
+      totalCashGivenLkr,
+      foreignAmountSettled,
+      totalSettledLkr,
+      netBalanceLkr,
+      status,
+      actionInstruction,
+      advancesCount: advances.length,
+      settlementsCount: payments.length
+    };
+  });
+
+  const totalOwedToIntermediariesLkr = round2(intermediariesSummary.reduce((sum, i) => {
+    return sum + (i.netBalanceLkr < 0 ? Math.abs(i.netBalanceLkr) : 0);
+  }, 0));
 
   // 6. Customs & Actual Landed Cost
-  const totalCustomsEstimated = (shipment.customsExpenses || []).reduce((sum, c) => sum + (Number(c.estimatedLkr) || 0), 0);
-  const totalCustomsActual = (shipment.customsExpenses || []).reduce((sum, c) => sum + (Number(c.actualLkr || c.estimatedLkr) || 0), 0);
-  const actualLandedCostTotalLkr = Math.round(((fobUsd * budgetUsdRate) + totalCustomsActual) * 100) / 100;
+  const totalCustomsEstimated = round2((shipment.customsExpenses || []).reduce((sum, c) => sum + (Number(c.estimatedLkr) || 0), 0));
+  const totalCustomsActual = round2((shipment.customsExpenses || []).reduce((sum, c) => sum + (Number(c.actualLkr || c.estimatedLkr) || 0), 0));
+  const actualLandedCostTotalLkr = round2((fobUsd * budgetUsdRate) + totalCustomsActual);
   const landedCostPerUnitAvgLkr = shipment.totalUnits > 0 ? Math.round(actualLandedCostTotalLkr / shipment.totalUnits) : 0;
 
   // 7. Inventory Stock Intake Progress
@@ -290,12 +622,18 @@ function calculateShipmentFinancialSummary(shipment) {
   const isInventoryFullySynced = totalItemsReceived >= totalItemsOrdered && totalItemsOrdered > 0;
 
   return {
+    settlementMode: shipment.settlementMode || 'shipment_ratio',
     totalBudgetLkr,
     fobUsd,
     budgetUsdRate,
     budgetCustomsLkr,
+    totalSupplierCostLkr: round2(fobUsd * budgetUsdRate),
+    estimatedTaxTotalLkr: budgetCustomsLkr,
+    estimatedLandedCostTotalLkr: totalBudgetLkr,
     totalReceivedFromGlobal,
     totalSettledToChinaLkr,
+    remainingSupplierBalanceLkr: round2(Math.max(0, (fobUsd * budgetUsdRate) - totalSettledToChinaLkr)),
+    totalPaymentProgressPct: totalBudgetLkr > 0 ? roundPct(totalSettledToChinaLkr / totalBudgetLkr) : 0,
     rmbSettledTotal,
     usdSettledTotal,
     ourNetCashContributedLkr,
@@ -318,5 +656,7 @@ function calculateShipmentFinancialSummary(shipment) {
 
 module.exports = {
   getHistoricalChinaShipmentSeed,
-  calculateShipmentFinancialSummary
+  calculateShipmentFinancialSummary,
+  round2,
+  roundPct
 };

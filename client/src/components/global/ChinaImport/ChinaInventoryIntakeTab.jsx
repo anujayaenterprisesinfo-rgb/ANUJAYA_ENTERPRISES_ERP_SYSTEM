@@ -17,13 +17,15 @@ export function ChinaInventoryIntakeTab({ shipment, onExecuteGoodsReceipt }) {
   if (!shipment) return null;
 
   const items = shipment.items || [];
+  const summary = shipment.financialSummary || {};
+  const totalShipmentUnits = Number(summary.totalUnits ?? shipment.totalUnits ?? items.reduce((s, i) => s + (Number(i.qtyOrdered) || 0), 0));
   const goodsReceipts = shipment.goodsReceipts || [];
   const isAlreadyIntaked = goodsReceipts.length > 0 && goodsReceipts.some(g => g.intakeConfirmed);
 
   const [receiptDate, setReceiptDate] = useState(new Date().toISOString().slice(0, 10));
   const [receivedBy, setReceivedBy] = useState('Kosgama Yard Operations Team');
   const [warehouseLocation, setWarehouseLocation] = useState('Kosgama Central Machinery Fleet Yard Bays 1-6');
-  const [notes, setNotes] = useState('Complete shipment 472 units unloaded, inspected, and verified against packing list');
+  const [notes, setNotes] = useState(`Complete shipment ${totalShipmentUnits} units unloaded, inspected, and verified against packing list`);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -95,7 +97,7 @@ export function ChinaInventoryIntakeTab({ shipment, onExecuteGoodsReceipt }) {
           ) : (
             <div className="flex items-center gap-2 text-xs font-mono text-emerald-400 font-bold bg-emerald-950/60 border border-emerald-800/80 px-4 py-2 rounded-xl">
               <ShieldCheck className="w-4 h-4" />
-              <span>472 Units Synced to Warehouse</span>
+              <span>{totalShipmentUnits} Units Synced to Warehouse</span>
             </div>
           )}
         </div>

@@ -7,7 +7,7 @@ export function RecordPartnerReceiptModal({ shipment, isOpen, onClose, onSave, e
     isEditing ? {
       receiptId: editingRecord.receiptId || '',
       date: editingRecord.date || new Date().toISOString().slice(0, 10),
-      partnerName: editingRecord.partnerName || 'Global Apparel Solutions',
+      partnerName: editingRecord.partnerName || 'Global Appearance (Pvt) Ltd',
       paymentMethod: editingRecord.paymentMethod || 'Bank Transfer',
       reference: editingRecord.reference || '',
       amountLkr: String(editingRecord.amountLkr || ''),
@@ -16,7 +16,7 @@ export function RecordPartnerReceiptModal({ shipment, isOpen, onClose, onSave, e
     } : {
       receiptId: `GLB-${String(((shipment?.partnerReceipts || []).length || 0) + 1).padStart(3, '0')}`,
       date: new Date().toISOString().slice(0, 10),
-      partnerName: "Global Apparel Solutions",
+      partnerName: shipment?.settlementMode === 'item_ownership' ? "Global Appearance (Pvt) Ltd" : "Global Apparel Solutions",
       paymentMethod: "Bank Transfer",
       reference: "",
       amountLkr: "",
@@ -106,9 +106,9 @@ export function RecordPartnerReceiptModal({ shipment, isOpen, onClose, onSave, e
               onChange={(e) => setFormData({ ...formData, partnerName: e.target.value })}
               className="w-full px-3 py-2.5 rounded-xl bg-carbon-950 border border-carbon-700 text-white font-bold"
             >
-              <option value="Global Apparel Solutions">Global Apparel Solutions (50% Funding Co-Lead)</option>
-              <option value="Our Company (Anujaya Enterprises)">Our Company (Anujaya Enterprises)</option>
-              <option value="Special Consortium Investor">Special Consortium Investor</option>
+              <option value="Global Appearance (Pvt) Ltd">Global Appearance (Pvt) Ltd (100% Exclusive + 50% Shared)</option>
+              <option value="Global Apparel Solutions">Global Apparel Solutions (Joint Partner)</option>
+              <option value="Anujaya Enterprises">Anujaya Enterprises (Our Company)</option>
             </select>
           </div>
 
