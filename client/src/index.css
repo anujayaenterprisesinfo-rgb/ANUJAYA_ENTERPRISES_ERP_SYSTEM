@@ -56,10 +56,11 @@
     margin: 10mm 10mm;
   }
 
-  /* --- Reset entire document for print --- */
+  /* --- Reset entire document height/overflow for print --- */
   html, body, #root {
     background: #ffffff !important;
     color: #000000 !important;
+    width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
@@ -69,38 +70,37 @@
     position: static !important;
   }
 
-  /* --- Hide all default application UI elements --- */
-  body * {
-    visibility: hidden !important;
-  }
-
-  /* Hide no-print elements and prevent them from taking layout space */
-  .no-print,
-  .no-print * {
+  /* --- Completely remove all background UI and non-printable containers from print layout
+         (display:none collapses their height to 0 so they never generate trailing blank A4 pages) --- */
+  body:has(#printable-document) *:not(#printable-document):not(:has(#printable-document)):not(#printable-document *) {
     display: none !important;
-    visibility: hidden !important;
   }
 
-  /* --- Modal container & wrappers: neutralize fixed/overflow so they don't clip or repeat --- */
-  .fixed,
-  [class*="fixed"],
-  .fixed.inset-0,
-  .overflow-hidden,
-  .overflow-y-auto,
-  .overflow-x-auto,
-  [class*="overflow-"] {
+  /* --- Neutralize ancestor modal/app wrappers around #printable-document --- */
+  body:has(#printable-document) *:has(#printable-document) {
     position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
     overflow: visible !important;
     background: transparent !important;
-    backdrop-filter: none !important;
-    box-shadow: none !important;
     border: none !important;
-    height: auto !important;
-    max-height: none !important;
-    min-height: 0 !important;
-    padding: 0 !important;
-    margin: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
     transform: none !important;
+  }
+
+  .no-print,
+  .no-print *,
+  .print\:hidden,
+  #printable-document .no-print,
+  #printable-document .print\:hidden {
+    display: none !important;
   }
 
   .shadow-2xl,
@@ -110,28 +110,14 @@
     box-shadow: none !important;
   }
 
-  /* --- UN-HIDE the printable document and ALL its children --- */
-  #printable-document,
-  #printable-document * {
-    visibility: visible !important;
-    overflow: visible !important;
-  }
-
-  /* --- PRINTABLE DOCUMENT FLOW:
-       Use position: absolute at top:0, left:0 so it starts at the top of Page 1.
-       CRITICAL: DO NOT use position: fixed! In paged media (print), position: fixed
-       is repeated on EVERY SINGLE PAGE at top:0, which causes:
-       1) the document header to cover the content of page 2, and
-       2) the browser to repeatedly print the same page in an infinite loop.
-       position: absolute lets the document flow naturally from page 1 to page 2, 3... --- */
+  /* --- Printable document flows naturally at Page 1 top (no position:absolute ghost overlap) --- */
   #printable-document {
-    position: absolute !important;
-    left: 0 !important;
-    top: 0 !important;
+    position: static !important;
     width: 100% !important;
     max-width: 100% !important;
-    min-width: 100% !important;
     height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
@@ -140,51 +126,67 @@
     border: none !important;
     border-radius: 0 !important;
     display: block !important;
-    font-size: 11.5pt !important;
-    line-height: 1.48 !important;
-    z-index: 999999 !important;
+    overflow: visible !important;
+    font-size: 11pt !important;
+    line-height: 1.42 !important;
   }
 
-  /* --- Ensure comfortable, clearly legible typography on A4 prints --- */
+  #printable-document * {
+    overflow: visible !important;
+  }
+
+  /* Prevent empty trailing whitespace from large vertical spacing inside single-page invoices/notes */
+  #printable-document.space-y-6 > :not([hidden]) ~ :not([hidden]),
+  #printable-document .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 1rem !important;
+  }
+  #printable-document .pt-10 {
+    padding-top: 1.25rem !important;
+  }
+  #printable-document .pb-6 {
+    padding-bottom: 0.85rem !important;
+  }
+
+  /* --- Comfortable, clearly legible enlarged typography on A4 prints --- */
   #printable-document .text-\[9px\],
   #printable-document .text-\[10px\] {
     font-size: 9.5pt !important;
-    line-height: 1.35 !important;
+    line-height: 1.32 !important;
   }
   #printable-document .text-\[11px\] {
-    font-size: 10.5pt !important;
-    line-height: 1.4 !important;
-  }
-  #printable-document .text-xs {
-    font-size: 11pt !important;
-    line-height: 1.45 !important;
-  }
-  #printable-document .text-sm {
-    font-size: 12pt !important;
-    line-height: 1.45 !important;
-  }
-  #printable-document .text-base {
-    font-size: 13.5pt !important;
-    line-height: 1.4 !important;
-  }
-  #printable-document .text-lg {
-    font-size: 15pt !important;
+    font-size: 10pt !important;
     line-height: 1.35 !important;
   }
+  #printable-document .text-xs {
+    font-size: 10.5pt !important;
+    line-height: 1.38 !important;
+  }
+  #printable-document .text-sm {
+    font-size: 11.5pt !important;
+    line-height: 1.4 !important;
+  }
+  #printable-document .text-base {
+    font-size: 12.5pt !important;
+    line-height: 1.38 !important;
+  }
+  #printable-document .text-lg {
+    font-size: 14pt !important;
+    line-height: 1.32 !important;
+  }
   #printable-document .text-xl {
-    font-size: 17pt !important;
-    line-height: 1.3 !important;
+    font-size: 16pt !important;
+    line-height: 1.28 !important;
   }
   #printable-document .text-2xl {
-    font-size: 20pt !important;
-    line-height: 1.25 !important;
+    font-size: 18pt !important;
+    line-height: 1.22 !important;
   }
   #printable-document .text-3xl {
-    font-size: 24pt !important;
-    line-height: 1.2 !important;
+    font-size: 22pt !important;
+    line-height: 1.18 !important;
   }
 
-  /* --- Tables: clean page breaking --- */
+  /* --- Tables: clean page breaking across pages without orphaned blank gaps --- */
   #printable-document table {
     width: 100% !important;
     border-collapse: collapse !important;
@@ -199,12 +201,7 @@
     display: table-header-group !important;
   }
 
-  /* --- Keep section boxes together where appropriate --- */
-  #printable-document .grid {
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-  }
-
+  /* Only keep explicitly marked cards & small signature footers together */
   #printable-document .break-inside-avoid,
   #printable-document .pt-10 {
     page-break-inside: avoid !important;
